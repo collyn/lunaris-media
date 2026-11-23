@@ -657,6 +657,58 @@ fn xrandr_monitor_named(text: &str, name: &str) -> Option<ScreenRegion> {
     })
 }
 
+/// The pixel of the primary screen (`screen_w` x `screen_h`) that a client
+/// position (x of `ref_w`, y of `ref_h`) aims at: where an absolute
+/// `SendInput` move puts the pointer.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn absolute_target(x: i32, y: i32, ref_w: i32, ref_h: i32, screen_w: i32, screen_h: i32) -> (i32, i32) {
+    let side = |v: i32, reference: i32, screen: i32| -> i32 {
+        if reference <= 0 || screen <= 0 {
+            return 0;
+        }
+        ((v as i64 * screen as i64) / reference as i64).clamp(0, screen as i64 - 1) as i32
+    };
+    (side(x, ref_w, screen_w), side(y, ref_h, screen_h))
+}
+
+/// Whether the pointer did not get where a move sent it (more than a pixel
+/// away: the 0..65535 scale of `SendInput` rounds).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn missed(now: (i32, i32), target: (i32, i32)) -> bool {
+    (now.0 - target.0).abs() > 1 || (now.1 - target.1).abs() > 1
+}
+
+#[cfg(target_os = "windows")]
+/// Whether the pointer has been placed with `SetCursorPos` since the agent
+/// started (logged once).
+static PLACED_POINTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "windows")]
+/// Puts the pointer at `target` with `SetCursorPos` when a `SendInput` move
+/// did not take it there. Some anti-cheats (Riot Vanguard, in a League of
+/// Legends match) let clicks through but drop injected moves: a relative
+/// move fails with ERROR_INVALID_PARAMETER and an absolute one is accepted
+/// and ignored, while `SetCursorPos` still moves the pointer the game reads
+/// (measured on Windows 11, 2026-11-23). Elsewhere the move has landed and
+/// nothing more is done.
+fn place_pointer_if_missed(target: (i32, i32)) {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
+    let mut now = POINT::default();
+    // SAFETY: plain user32 calls with a valid out pointer.
+    unsafe {
+        if GetCursorPos(&mut now).is_err() || !missed((now.x, now.y), target) {
+            return;
+        }
+        if SetCursorPos(target.0, target.1).is_ok() && !PLACED_POINTER.swap(true, Ordering::Relaxed) {
+            log::info!(
+                "A pointer move was dropped (an anti-cheat filters injected moves?): \
+                 the pointer is placed with SetCursorPos while that lasts (logged once)"
+            );
+        }
+    }
+}
+
 /// A cross-platform input injector helper.
 pub struct InputInjector {
     #[cfg(target_os = "linux")]
@@ -719,13 +771,19 @@ unsafe fn send_input_checked(inputs: &[INPUT], cb_size: i32) -> u32 {
         let last = LAST_UIPI_WARN_MS.load(Ordering::Relaxed);
         if now_ms.saturating_sub(last) > 5000 {
             LAST_UIPI_WARN_MS.store(now_ms, Ordering::Relaxed);
-            log::warn!(
-                "SendInput blocked (Win32 error {}). This usually means an \
-                 elevated window (e.g. Task Manager, UAC) is in focus and \
-                 UIPI is preventing non-admin input injection. To fix, \
-                 restart the Lunaris agent as Administrator.",
-                err.0
-            );
+            if err.0 == 87 {
+                // ERROR_INVALID_PARAMETER for a well-formed event: an
+                // anti-cheat refusing injected input (see place_pointer_if_missed).
+                log::warn!("SendInput refused the input (Win32 error 87): an anti-cheat filters injected input");
+            } else {
+                log::warn!(
+                    "SendInput blocked (Win32 error {}). This usually means an \
+                     elevated window (e.g. Task Manager, UAC) is in focus and \
+                     UIPI is preventing non-admin input injection. To fix, \
+                     restart the Lunaris agent as Administrator.",
+                    err.0
+                );
+            }
         }
     }
     ret
@@ -918,7 +976,14 @@ impl InputInjector {
                     },
                 },
             };
-            send_input_checked(&[input], std::mem::size_of::<INPUT>() as i32);
+            // Refused (an anti-cheat): the pointer is moved by as much with
+            // SetCursorPos (place_pointer_if_missed). Pointer acceleration
+            // does not apply then.
+            let mut before = windows::Win32::Foundation::POINT::default();
+            let had_position = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut before).is_ok();
+            if send_input_checked(&[input], std::mem::size_of::<INPUT>() as i32) == 0 && had_position {
+                place_pointer_if_missed((before.x.saturating_add(dx), before.y.saturating_add(dy)));
+            }
         }
     }
 
@@ -964,6 +1029,15 @@ impl InputInjector {
                         },
                     };
                     send_input_checked(&[input], std::mem::size_of::<INPUT>() as i32);
+                    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+                    place_pointer_if_missed(absolute_target(
+                        x,
+                        y,
+                        reference_width,
+                        reference_height,
+                        GetSystemMetrics(SM_CXSCREEN),
+                        GetSystemMetrics(SM_CYSCREEN),
+                    ));
                 }
             }
         }
@@ -1841,5 +1915,31 @@ mod layout_tests {
         );
         let disabled = r#"{"enabled": false, "pos": {"x": 0, "y": 0}, "scale": 1, "size": {"height": 1080, "width": 1920}}"#;
         assert_eq!(parse_kscreen_output(disabled), None);
+    }
+}
+
+#[cfg(test)]
+mod pointer_placing_tests {
+    use super::{absolute_target, missed};
+
+    #[test]
+    fn a_client_position_aims_at_the_pixel_of_the_primary_screen() {
+        assert_eq!(absolute_target(0, 0, 4096, 4096, 1920, 1080), (0, 0));
+        assert_eq!(absolute_target(2048, 2048, 4096, 4096, 1920, 1080), (960, 540));
+        // The far edge stays on the screen.
+        assert_eq!(absolute_target(4096, 4096, 4096, 4096, 1920, 1080), (1919, 1079));
+        // A reference of the picture's own size (the web's cropped picture).
+        assert_eq!(absolute_target(1400, 800, 1920, 1080, 2560, 1440), (1866, 1066));
+        // No size known: the corner, never a division by zero.
+        assert_eq!(absolute_target(10, 10, 0, 0, 1920, 1080), (0, 0));
+        assert_eq!(absolute_target(10, 10, 4096, 4096, 0, 0), (0, 0));
+    }
+
+    #[test]
+    fn a_move_that_landed_within_a_pixel_is_not_redone() {
+        assert!(!missed((960, 540), (960, 540)));
+        assert!(!missed((961, 539), (960, 540)));
+        assert!(missed((960, 540), (1400, 800)));
+        assert!(missed((962, 540), (960, 540)));
     }
 }
