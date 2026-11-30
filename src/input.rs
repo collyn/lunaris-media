@@ -699,6 +699,55 @@ fn xrandr_monitor_named(text: &str, name: &str) -> Option<ScreenRegion> {
     })
 }
 
+/// The pixel an absolute `SendInput` coordinate (0..=65535) lands on, along
+/// a screen axis starting at `origin` that is `size` pixels long: how Windows
+/// maps it. Taken with the same `GetSystemMetrics` values the cursor calls
+/// see, the result is in the cursor's own units, whatever the DPI scaling
+/// and whichever monitor the move went to.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn absolute_to_pixel(a: i32, origin: i32, size: i32) -> i32 {
+    let span = (size as i64 - 1).max(0);
+    origin + ((a.clamp(0, 65535) as i64 * span + 32767) / 65535) as i32
+}
+
+/// Whether the pointer did not get where a move sent it (more than a pixel
+/// away: the 0..65535 scale of `SendInput` rounds).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn missed(now: (i32, i32), target: (i32, i32)) -> bool {
+    (now.0 - target.0).abs() > 1 || (now.1 - target.1).abs() > 1
+}
+
+#[cfg(target_os = "windows")]
+/// Whether the pointer has been placed with `SetCursorPos` since the agent
+/// started (logged once).
+static PLACED_POINTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "windows")]
+/// Puts the pointer at `target` with `SetCursorPos` when a `SendInput` move
+/// did not take it there. Some anti-cheats (Riot Vanguard, in a League of
+/// Legends match) let clicks through but drop injected moves: a relative
+/// move fails with ERROR_INVALID_PARAMETER and an absolute one is accepted
+/// and ignored, while `SetCursorPos` still moves the pointer the game reads
+/// (measured on Windows 11, 2026-11-23). Elsewhere the move has landed and
+/// nothing more is done.
+fn place_pointer_if_missed(target: (i32, i32)) {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
+    let mut now = POINT::default();
+    // SAFETY: plain user32 calls with a valid out pointer.
+    unsafe {
+        if GetCursorPos(&mut now).is_err() || !missed((now.x, now.y), target) {
+            return;
+        }
+        if SetCursorPos(target.0, target.1).is_ok() && !PLACED_POINTER.swap(true, Ordering::Relaxed) {
+            log::info!(
+                "A pointer move was dropped (an anti-cheat filters injected moves?): \
+                 the pointer is placed with SetCursorPos while that lasts (logged once)"
+            );
+        }
+    }
+}
+
 /// A cross-platform input injector helper.
 pub struct InputInjector {
     #[cfg(target_os = "linux")]
@@ -804,13 +853,19 @@ unsafe fn send_input_checked(inputs: &[INPUT], cb_size: i32) -> u32 {
         let last = LAST_UIPI_WARN_MS.load(Ordering::Relaxed);
         if now_ms.saturating_sub(last) > 5000 {
             LAST_UIPI_WARN_MS.store(now_ms, Ordering::Relaxed);
-            log::warn!(
-                "SendInput blocked (Win32 error {}). This usually means an \
-                 elevated window (e.g. Task Manager, UAC) is in focus and \
-                 UIPI is preventing non-admin input injection. To fix, \
-                 restart the Lunaris agent as Administrator.",
-                err.0
-            );
+            if err.0 == 87 {
+                // ERROR_INVALID_PARAMETER for a well-formed event: an
+                // anti-cheat refusing injected input (see place_pointer_if_missed).
+                log::warn!("SendInput refused the input (Win32 error 87): an anti-cheat filters injected input");
+            } else {
+                log::warn!(
+                    "SendInput blocked (Win32 error {}). This usually means an \
+                     elevated window (e.g. Task Manager, UAC) is in focus and \
+                     UIPI is preventing non-admin input injection. To fix, \
+                     restart the Lunaris agent as Administrator.",
+                    err.0
+                );
+            }
         }
     }
     ret
@@ -1018,7 +1073,14 @@ impl InputInjector {
                     },
                 },
             };
-            send_input_checked(&[input], std::mem::size_of::<INPUT>() as i32);
+            // Refused (an anti-cheat): the pointer is moved by as much with
+            // SetCursorPos (place_pointer_if_missed). Pointer acceleration
+            // does not apply then.
+            let mut before = windows::Win32::Foundation::POINT::default();
+            let had_position = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut before).is_ok();
+            if send_input_checked(&[input], std::mem::size_of::<INPUT>() as i32) == 0 && had_position {
+                place_pointer_if_missed((before.x.saturating_add(dx), before.y.saturating_add(dy)));
+            }
         }
     }
 
@@ -1065,17 +1127,25 @@ impl InputInjector {
                         GetSystemMetrics(SM_CYVIRTUALSCREEN),
                     )
                 };
-                let (abs_x, abs_y, flags) = match rect {
+                // Where on the screen the move lands, for the check after it
+                // (place_pointer_if_missed): the axis the absolute value is
+                // mapped onto, (x, y, width, height).
+                let (abs_x, abs_y, flags, axes) = match rect {
                     Some(rect) if desk.2 > 0 && desk.3 > 0 => {
                         let (ax, ay) = virtual_desk_coords(x, y, (reference_width, reference_height), rect, desk);
-                        (ax as i64, ay as i64, MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE | MOUSEEVENTF_VIRTUALDESK)
+                        (ax as i64, ay as i64, MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE | MOUSEEVENTF_VIRTUALDESK, desk)
                     }
                     // Not known (yet): the primary monitor, as before.
-                    _ => (
-                        (x as i64 * 65535) / reference_width as i64,
-                        (y as i64 * 65535) / reference_height as i64,
-                        MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE,
-                    ),
+                    _ => {
+                        use windows::Win32::UI::WindowsAndMessaging::{SM_CXSCREEN, SM_CYSCREEN};
+                        let primary = unsafe { (0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+                        (
+                            ((x as i64 * 65535) / reference_width as i64).clamp(0, 65535),
+                            ((y as i64 * 65535) / reference_height as i64).clamp(0, 65535),
+                            MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE,
+                            primary,
+                        )
+                    }
                 };
                 unsafe {
                     let input = INPUT {
@@ -1092,6 +1162,12 @@ impl InputInjector {
                         },
                     };
                     send_input_checked(&[input], std::mem::size_of::<INPUT>() as i32);
+                    // Placed on the monitor the move went to, never pulled to
+                    // the primary one (each viewer points on its own monitor).
+                    place_pointer_if_missed((
+                        absolute_to_pixel(abs_x as i32, axes.0, axes.2),
+                        absolute_to_pixel(abs_y as i32, axes.1, axes.3),
+                    ));
                 }
             }
         }
@@ -2034,5 +2110,44 @@ mod display_mapping_tests {
         assert_eq!(beyond, ABS_MAX_WIDTH);
         let (left, _) = map_to_abs_axes(Some("test:DP-2"), -500, 540, 1920, 1080);
         assert_eq!(left, 0);
+    }
+}
+
+#[cfg(test)]
+mod pointer_placing_tests {
+    use super::{absolute_to_pixel, missed, virtual_desk_coords};
+
+    #[test]
+    fn an_absolute_value_lands_on_its_pixel() {
+        // The primary screen, 1920 wide.
+        assert_eq!(absolute_to_pixel(0, 0, 1920), 0);
+        assert_eq!(absolute_to_pixel(65535, 0, 1920), 1919);
+        assert_eq!(absolute_to_pixel(32768, 0, 1920), 960);
+        // Out of range or no size: held, never a division by zero.
+        assert_eq!(absolute_to_pixel(99999, 0, 1920), 1919);
+        assert_eq!(absolute_to_pixel(-5, 0, 1920), 0);
+        assert_eq!(absolute_to_pixel(500, 0, 0), 0);
+    }
+
+    #[test]
+    fn a_move_on_a_second_monitor_is_checked_there() {
+        // Primary 1920x1080 at (0,0), second 2560x1440 to its left: the
+        // virtual desktop is (-2560, 0) 4480x1440.
+        let desk = (-2560, 0, 4480, 1440);
+        let second = (-2560, 0, 0, 1440);
+        // The centre of the second monitor's picture...
+        let (ax, ay) = virtual_desk_coords(640, 360, (1280, 720), second, desk);
+        let at = (absolute_to_pixel(ax, desk.0, desk.2), absolute_to_pixel(ay, desk.1, desk.3));
+        // ...is the centre of that monitor, not a point on the primary one.
+        assert!(!missed(at, (-1280, 720)), "{at:?}");
+        assert!(at.0 < 0);
+    }
+
+    #[test]
+    fn a_move_that_landed_within_a_pixel_is_not_redone() {
+        assert!(!missed((960, 540), (960, 540)));
+        assert!(!missed((961, 539), (960, 540)));
+        assert!(missed((960, 540), (1400, 800)));
+        assert!(missed((962, 540), (960, 540)));
     }
 }
