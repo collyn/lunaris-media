@@ -303,8 +303,12 @@ GitHub Actions runs on every push and PR:
 
 ## License
 
-GNU General Public License v3.0 or later (`GPL-3.0-or-later`) — see [LICENSE](LICENSE).
-Versions before this change were published under the MIT licence.
+GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`) — see [LICENSE](LICENSE).
+Earlier versions: MIT, then `GPL-3.0-or-later`; each keeps the licence it was published under.
+
+The Windows capture, encoding and input code is ported from
+[Sunshine](https://github.com/LizardByte/Sunshine) (GPL-3.0) and keeps that licence;
+GPL-3.0 §13 and AGPL-3.0 §13 let the two be combined in one work.
 
 `src/capture/nvfbc/` is derived from the BSD-2-Clause `nvfbc`/`nvfbc-sys` crates;
 see its own LICENSE file.
