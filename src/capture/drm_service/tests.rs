@@ -555,6 +555,77 @@ async fn drm_service_capture_end_to_end_with_reconnect() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
+/// A laptop switches its screen off on the lock screen (the CRTC goes, the
+/// display leaves the list): the stream comes back when the screen does,
+/// without a new session (it stayed black until the viewer reconnected).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_display_switched_off_and_on_streams_again() {
+    let path = temp_socket("e2e-back");
+    let source = FakeSource::new("e2e-back");
+    let server = Server::start(&path, source.clone(), 4);
+    let mut cap = DrmServiceCapture::connect(&path).unwrap();
+    cap.start("kms:card7:DP-1", &config()).await.unwrap();
+    let mut frames = 0;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while frames < 3 {
+        assert!(Instant::now() < deadline, "no frames at first");
+        if cap.next_frame().await.unwrap().is_new_frame {
+            frames += 1;
+        }
+    }
+    // Switched off: gone from the list.
+    let all = source.0.lock().unwrap().displays.clone();
+    source.set(|s| s.displays.retain(|d| d.id != 1));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    while cap.next_frame().await.unwrap().is_new_frame {}
+    // On again: frames come without a new start.
+    source.set(|s| s.displays = all.clone());
+    let mut frames = 0;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while frames < 3 {
+        assert!(Instant::now() < deadline, "no frames after the display came back");
+        if cap.next_frame().await.unwrap().is_new_frame {
+            frames += 1;
+        }
+    }
+    cap.stop().await.unwrap();
+    drop(cap);
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// A session starting while every screen is off: the capture waits for one
+/// to light up (the agent wakes it) instead of failing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_capture_started_while_the_screens_are_off_waits_for_one() {
+    let path = temp_socket("e2e-wait");
+    let source = FakeSource::new("e2e-wait");
+    let all = source.0.lock().unwrap().displays.clone();
+    source.set(|s| s.displays.clear());
+    let server = Server::start(&path, source.clone(), 4);
+    let mut cap = DrmServiceCapture::connect(&path).unwrap();
+    let waker = source.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(900));
+        waker.set(|s| s.displays = all);
+    });
+    let t = Instant::now();
+    cap.start("default", &config()).await.unwrap();
+    assert!(t.elapsed() >= Duration::from_millis(800));
+    let mut frames = 0;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while frames < 2 {
+        assert!(Instant::now() < deadline, "no frames");
+        if cap.next_frame().await.unwrap().is_new_frame {
+            frames += 1;
+        }
+    }
+    cap.stop().await.unwrap();
+    drop(cap);
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
 #[test]
 fn too_many_clients_are_turned_away() {
     let path = temp_socket("busy");

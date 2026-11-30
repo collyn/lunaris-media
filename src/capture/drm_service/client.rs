@@ -480,6 +480,32 @@ struct ReaderCtx {
     encoded: (u32, u32),
 }
 
+/// What a new display list means for the display being streamed.
+#[derive(Debug, PartialEq)]
+enum Follow {
+    /// Still there (maybe with a new mode): the stream goes on.
+    Same(WireDisplay),
+    /// There again after the service dropped its stream, or under a new
+    /// id: the stream must be started again.
+    Restart(WireDisplay),
+    /// Not in the list (switched off): wait.
+    Missing,
+}
+
+fn follow_display(list: &[WireDisplay], current: &WireDisplay, lost: bool) -> Follow {
+    if let Some(d) = list.iter().find(|d| d.id == current.id) {
+        return if lost { Follow::Restart(d.clone()) } else { Follow::Same(d.clone()) };
+    }
+    match list.iter().find(|d| d.name == current.name && d.card == current.card) {
+        Some(d) => Follow::Restart(d.clone()),
+        None => Follow::Missing,
+    }
+}
+
+/// How long `start` waits for a display to light up when none is (the
+/// screen is off to save power; the agent wakes it as a session starts).
+const WAIT_FOR_DISPLAY: Duration = Duration::from_secs(8);
+
 fn start_msg(display: &WireDisplay, fps: u32) -> Message {
     Message::Start {
         display_id: display.id,
@@ -490,6 +516,10 @@ fn start_msg(display: &WireDisplay, fps: u32) -> Message {
 
 fn reader_loop(mut ctx: ReaderCtx, mut conn: Arc<Conn>) {
     let mut warned_planes = false;
+    // The service said our display is gone (its CRTC was switched off, e.g.
+    // a laptop saving power on the lock screen) and dropped the stream: it
+    // is started again when the display is listed again.
+    let mut lost = false;
     let mut hotspots = Hotspots::default();
     'outer: loop {
         if ctx.shared.shutdown.load(Ordering::SeqCst) {
@@ -541,19 +571,25 @@ fn reader_loop(mut ctx: ReaderCtx, mut conn: Arc<Conn>) {
                         StatusCode::NoFramebuffer => log::info!("capture service: {} is off/blanked", ctx.display.name),
                         StatusCode::Paused => log::info!("capture service: paused (this session is not active)"),
                         StatusCode::Active => log::info!("capture service: {} streams again", ctx.display.name),
-                        StatusCode::Gone => log::warn!("capture service: {} is gone", ctx.display.name),
+                        StatusCode::Gone => {
+                            log::warn!("capture service: {} is gone; waiting for it to come back", ctx.display.name);
+                            lost = true;
+                        }
                     }
                 }
             }
             Ok(Some((Message::DisplaysChanged(list), _))) | Ok(Some((Message::DisplayList(list), _))) => {
-                if !list.iter().any(|d| d.id == ctx.display.id) {
-                    // Same output under a new id (e.g. re-plugged): follow it.
-                    if let Some(d) = list.iter().find(|d| d.name == ctx.display.name && d.card == ctx.display.card) {
-                        ctx.display = d.clone();
-                        let _ = conn.send(&start_msg(&ctx.display, ctx.fps), &[]);
+                match follow_display(&list, &ctx.display, lost) {
+                    Follow::Same(d) => ctx.display = d,
+                    Follow::Restart(d) => {
+                        // Back (the same id after a switch-off, or the same
+                        // output under a new id, e.g. re-plugged): the
+                        // service dropped the stream, so it is asked again.
+                        log::info!("capture service: {} is back; streaming it again", d.name);
+                        ctx.display = d;
+                        lost = conn.send(&start_msg(&ctx.display, ctx.fps), &[]).is_err();
                     }
-                } else if let Some(d) = list.iter().find(|d| d.id == ctx.display.id) {
-                    ctx.display = d.clone();
+                    Follow::Missing => {}
                 }
             }
             Ok(Some((Message::Error { code, message }, _))) => {
@@ -632,6 +668,22 @@ impl ScreenCapture for DrmServiceCapture {
             None => ServiceClient::connect(&self.socket, Duration::from_millis(1500))?,
         };
         self.displays = client.displays.clone();
+        let mut client = client;
+        // No display lit (all switched off to save power): the session
+        // waking the screen brings one within a second or two.
+        if self.displays.is_empty() {
+            log::info!("capture service: no display is on; waiting up to {:?} for one", WAIT_FOR_DISPLAY);
+            let until = std::time::Instant::now() + WAIT_FOR_DISPLAY;
+            while self.displays.is_empty() && std::time::Instant::now() < until {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                let socket = self.socket.clone();
+                let fresh = tokio::task::spawn_blocking(move || ServiceClient::connect(&socket, Duration::from_millis(1500)))
+                    .await
+                    .map_err(|e| MediaError::CaptureError(e.to_string()))??;
+                self.displays = fresh.displays.clone();
+                client = fresh;
+            }
+        }
         let display = self.pick(display_id).ok_or(MediaError::NoDisplayFound)?;
         self.fps = config.fps.max(1);
 
@@ -822,6 +874,25 @@ mod pacing_tests {
         let arrivals: Vec<f64> = (0..300).map(|n| n as f64 * 1000.0 / 60.0).filter(|ms| (ms / 500.0) as u32 % 2 == 0).collect();
         let r = rate(&arrivals, 5.0);
         assert!((58.0..=61.5).contains(&r), "{}", r);
+    }
+}
+
+#[cfg(test)]
+mod follow_tests {
+    use super::*;
+
+    fn d(id: u64, name: &str) -> WireDisplay {
+        WireDisplay { id, card: "card1".into(), connector_id: id as u32, crtc_id: 1, name: name.into(), x: 0, y: 0, width: 10, height: 10, refresh_mhz: 60_000, flags: 0 }
+    }
+
+    #[test]
+    fn a_display_back_after_it_was_gone_is_started_again() {
+        let dp = d(1, "DP-1");
+        assert_eq!(follow_display(&[dp.clone()], &dp, false), Follow::Same(dp.clone()));
+        assert_eq!(follow_display(&[dp.clone()], &dp, true), Follow::Restart(dp.clone()));
+        assert_eq!(follow_display(&[d(2, "HDMI-A-1")], &dp, true), Follow::Missing);
+        // Re-plugged under a new id.
+        assert_eq!(follow_display(&[d(7, "DP-1")], &dp, false), Follow::Restart(d(7, "DP-1")));
     }
 }
 
