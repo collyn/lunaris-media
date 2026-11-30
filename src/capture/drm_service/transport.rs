@@ -410,12 +410,16 @@ impl Listener {
         let (addr, len) = sockaddr_for(path)?;
         // Created with no permissions for others, then opened up explicitly,
         // so there is no window with an unintended mode.
+        // umask is per process: two binds at once could leave it at 0o177.
+        static UMASK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let umask_guard = UMASK.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: umask(2) only changes this process's file mode mask.
         let old = unsafe { libc::umask(0o177) };
         // SAFETY: addr/len describe a valid sockaddr_un.
         let ret = unsafe { libc::bind(fd.as_raw_fd(), &addr as *const _ as *const libc::sockaddr, len) };
         // SAFETY: restores the previous mask.
         unsafe { libc::umask(old) };
+        drop(umask_guard);
         cvt(ret)?;
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;

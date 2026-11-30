@@ -434,6 +434,10 @@ fn cursor_image_only_when_it_changes() {
     h.finish();
 }
 
+/// The client tests share the process-wide cursor slot (a capture that stops
+/// clears it), so they run one at a time.
+static CLIENT_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn temp_socket(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("lunaris-capsvc-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -469,6 +473,7 @@ fn config() -> StreamConfig {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn drm_service_capture_end_to_end_with_reconnect() {
+    let _one_at_a_time = CLIENT_TESTS.lock().await;
     let path = temp_socket("e2e");
     let source = FakeSource::new("e2e-cap");
     let server = Server::start(&path, source.clone(), 4);
@@ -560,6 +565,7 @@ async fn drm_service_capture_end_to_end_with_reconnect() {
 /// without a new session (it stayed black until the viewer reconnected).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_display_switched_off_and_on_streams_again() {
+    let _one_at_a_time = CLIENT_TESTS.lock().await;
     let path = temp_socket("e2e-back");
     let source = FakeSource::new("e2e-back");
     let server = Server::start(&path, source.clone(), 4);
@@ -598,6 +604,7 @@ async fn a_display_switched_off_and_on_streams_again() {
 /// to light up (the agent wakes it) instead of failing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_capture_started_while_the_screens_are_off_waits_for_one() {
+    let _one_at_a_time = CLIENT_TESTS.lock().await;
     let path = temp_socket("e2e-wait");
     let source = FakeSource::new("e2e-wait");
     let all = source.0.lock().unwrap().displays.clone();
