@@ -112,8 +112,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install FFmpeg
-        run: brew install ffmpeg pkgconf
+      # ffmpeg-next 8 needs FFmpeg 8 (Homebrew's ffmpeg is 9 now).
+      - name: Install FFmpeg 8
+        run: |
+          brew install ffmpeg@8 pkgconf
+          echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@8)/lib/pkgconfig" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
