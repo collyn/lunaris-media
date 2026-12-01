@@ -838,7 +838,7 @@ impl DxgiCapture {
         }
 
         // Overlay Windows cursor directly on the captured staging texture
-        if std::env::var("LUNARIS_HIDE_HOST_CURSOR").is_err() {
+        if !crate::capture::host_cursor_hidden() {
             unsafe {
                 draw_cursor_onto_buffer(
                     &mut data,
@@ -1406,7 +1406,7 @@ impl ScreenCapture for GdiCapture {
         )?;
 
         // Overlay Windows cursor directly on the captured buffer
-        if std::env::var("LUNARIS_HIDE_HOST_CURSOR").is_err() {
+        if !crate::capture::host_cursor_hidden() {
             unsafe {
                 draw_cursor_onto_buffer(
                     &mut data,

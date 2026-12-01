@@ -1874,6 +1874,22 @@ fn av_color_space(code: u8) -> ffi::AVColorSpace {
     }
 }
 
+/// Whether `len` bytes hold `h` rows of `w` BGRA pixels, `stride` bytes
+/// apart (the last row needs no padding).
+fn bgra_buffer_fits(len: usize, stride: usize, w: libc::c_int, h: libc::c_int) -> bool {
+    let (Ok(w), Ok(h)) = (usize::try_from(w), usize::try_from(h)) else {
+        return false;
+    };
+    let row = w * 4;
+    if w == 0 || h == 0 || stride < row {
+        return false;
+    }
+    stride
+        .checked_mul(h - 1)
+        .and_then(|n| n.checked_add(row))
+        .is_some_and(|needed| needed <= len)
+}
+
 /// Port of `avcodec_software_encode_device_t::apply_colorspace`
 /// (Sunshine video.cpp:318-321): source table default, srcRange 0, destination
 /// table from `software_format`, dstRange `range - 1` (1 full, 0 limited).
@@ -2226,6 +2242,21 @@ fn extract_sps_pps(data: &[u8], codec: VideoCodec) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bgra_frames_must_fit_their_buffer() {
+        use super::bgra_buffer_fits;
+        assert!(bgra_buffer_fits(1280 * 4 * 720, 1280 * 4, 1280, 720));
+        // Padded rows; the last one needs no padding.
+        assert!(bgra_buffer_fits(5184 * 719 + 5120, 5184, 1280, 720));
+        assert!(!bgra_buffer_fits(5184 * 719 + 5119, 5184, 1280, 720));
+        // Short buffer, short stride, empty or negative sizes, overflow.
+        assert!(!bgra_buffer_fits(1280 * 4 * 720 - 1, 1280 * 4, 1280, 720));
+        assert!(!bgra_buffer_fits(usize::MAX, 4000, 1280, 720));
+        assert!(!bgra_buffer_fits(usize::MAX, 5120, 0, 720));
+        assert!(!bgra_buffer_fits(usize::MAX, 5120, 1280, -1));
+        assert!(!bgra_buffer_fits(usize::MAX, usize::MAX, 1280, 720));
+    }
+
     use super::*;
 
     #[test]
@@ -3281,11 +3312,22 @@ impl VideoEncoder for FfmpegEncoder {
                         }
                     },
                     PixelFormat::BGRA => {
+                        // Every path below reads `h` rows of `w` pixels,
+                        // `src_stride` apart: the buffer must hold them.
+                        if !bgra_buffer_fits(data.len(), src_stride, w, h) {
+                            return Err(MediaError::EncodeError(format!(
+                                "BGRA frame {}x{} (stride {}) does not fit its {} bytes",
+                                w,
+                                h,
+                                src_stride,
+                                data.len()
+                            )));
+                        }
                         if sw_format == ffi::AVPixelFormat::AV_PIX_FMT_BGRA && !needs_scale {
                             unsafe {
                                 let dst = (*self.sw_frame).data[0];
                                 let dst_stride = (*self.sw_frame).linesize[0] as usize;
-                                if src_stride == dst_stride {
+                                if src_stride == dst_stride && data.len() >= src_stride * h as usize {
                                     ptr::copy_nonoverlapping(
                                         data.as_ptr(),
                                         dst,

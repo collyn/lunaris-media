@@ -305,10 +305,15 @@ fn run_audio_stream(
         Err(e) => log::warn!("PulseAudio monitor capture unavailable ({e}); trying ALSA"),
     }
 
-    if microphone {
-        log::warn!("Microphone not recorded: it needs PulseAudio or PipeWire");
-    }
-    run_cpal_stream(encoder, shutdown, sample_rate, channels)
+    run_cpal_stream(encoder, shutdown, sample_rate, channels, microphone)
+}
+
+/// Whether the cpal path may open the default input device when no monitor
+/// is listed. That device is usually a microphone, so it is opened only when
+/// the session asked for the microphone: otherwise a viewer would hear the
+/// room around the host when it expected the computer's sound.
+fn may_open_default_input(microphone: bool) -> bool {
+    microphone
 }
 
 /// Adds `other` to `out`, kept within [-1, 1].
@@ -321,6 +326,12 @@ fn mix_into(out: &mut [f32], other: &[f32]) {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn default_input_only_when_the_microphone_was_asked_for() {
+        assert!(!super::may_open_default_input(false));
+        assert!(super::may_open_default_input(true));
+    }
+
+    #[test]
     fn mixing_adds_and_clamps() {
         let mut out = [0.25, 0.9, -0.9];
         super::mix_into(&mut out, &[0.25, 0.5, -0.5]);
@@ -329,12 +340,14 @@ mod tests {
 }
 
 /// Capture through cpal (ALSA): a monitor device when one is listed. The
-/// default input device is the microphone, so it is only the last resort.
+/// default input device is the microphone, so it is used only when the
+/// session asked for the microphone.
 fn run_cpal_stream(
     mut encoder: FrameEncoder,
     shutdown: Arc<AtomicBool>,
     sample_rate: u32,
     channels: u16,
+    microphone: bool,
 ) -> Result<(), MediaError> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
@@ -350,9 +363,19 @@ fn run_cpal_stream(
     });
     let device = match monitor {
         Some(d) => d,
+        None if !may_open_default_input(microphone) => {
+            // No sound beats sending the room around the host.
+            return Err(MediaError::AudioError(
+                "No loopback/monitor audio device found, and the microphone was not \
+                 asked for. On PulseAudio, ensure the default output sink has a \
+                 .monitor source. On PipeWire, ensure the PulseAudio compatibility \
+                 layer is active."
+                    .into(),
+            ));
+        }
         None => {
             log::warn!(
-                "No monitor device found: capturing the default input, which is usually a microphone"
+                "No monitor device found: only the microphone (the default input) is recorded"
             );
             host.default_input_device().ok_or_else(|| {
                 MediaError::AudioError(

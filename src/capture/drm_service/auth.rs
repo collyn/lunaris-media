@@ -11,11 +11,15 @@
 //!    renames and symlinks do not matter) must be the service's own binary or
 //!    an allow-listed path; every allow-listed file and all its parent
 //!    directories must be owned by root and not writable by group/others.
-//!    An allow-listed AppImage is accepted through the `APPIMAGE` variable
-//!    its runtime sets (its code runs from a FUSE mount the user owns, so
-//!    there is no root-owned file to compare against; see the security doc).
-//! 3. No `LD_PRELOAD`/`LD_AUDIT` (and no `LD_LIBRARY_PATH` outside AppImages)
-//!    in the peer's environment, and no tracer attached (`TracerPid`).
+//!    Nothing in the peer's environment grants access: any program of the
+//!    user can set `APPIMAGE`, so an AppImage running from its FUSE mount
+//!    (a file system the user's own process serves, which root may not even
+//!    stat) is refused. An AppImage install allows a root-owned extracted
+//!    copy of the agent with `--allow-exe` and runs the agent from it.
+//! 3. No `LD_PRELOAD`/`LD_AUDIT`, and an `LD_LIBRARY_PATH` only of
+//!    root-owned directories, in the peer's environment, and no tracer
+//!    attached (`TracerPid`). The environment is the peer's to write, so
+//!    this refuses careless injection; it proves nothing.
 //! 4. The pid cannot have been recycled between `SO_PEERCRED` and the checks
 //!    (`SO_PEERPIDFD` liveness, else the process start time).
 //!
@@ -44,11 +48,13 @@ pub struct PeerFacts {
     pub exe: Option<ExeId>,
     /// For logs only.
     pub exe_path: Option<String>,
-    /// `APPIMAGE` from the peer's environment.
+    /// `APPIMAGE` from the peer's environment. For logs only: it grants
+    /// nothing, any program can set it.
     pub appimage: Option<String>,
     /// `LD_PRELOAD` or `LD_AUDIT` set.
     pub preload: bool,
-    /// `LD_LIBRARY_PATH` set.
+    /// `LD_LIBRARY_PATH` names a directory that is not root-owned (or not
+    /// read-only for group and others), or a relative one.
     pub library_path: bool,
     /// `/proc/<pid>/environ` could not be read (refused: the checks above
     /// cannot be made).
@@ -61,7 +67,9 @@ pub struct PeerFacts {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Policy {
     pub allowed_exes: Vec<ExeId>,
-    /// Canonical paths of allow-listed AppImages.
+    /// Canonical paths of allow-listed AppImages. Kept for the logs and for
+    /// callers built against it; it no longer admits anyone (see
+    /// [`authorize`]).
     pub allowed_appimages: Vec<String>,
 }
 
@@ -86,7 +94,10 @@ impl std::fmt::Display for Deny {
                 write!(f, "uid {} is not the active session's user (uid {})", uid, active)
             }
             Deny::Traced => write!(f, "the process is being traced"),
-            Deny::Preload => write!(f, "the process runs with LD_PRELOAD/LD_AUDIT/LD_LIBRARY_PATH"),
+            Deny::Preload => write!(
+                f,
+                "the process runs with LD_PRELOAD/LD_AUDIT, or an LD_LIBRARY_PATH outside root-owned directories"
+            ),
             Deny::EnvironmentUnreadable => write!(
                 f,
                 "the process's environment cannot be read (does the service lack CAP_DAC_READ_SEARCH?)"
@@ -121,22 +132,18 @@ pub fn authorize(peer: &PeerFacts, active_uid: Option<u32>, policy: &Policy) -> 
     if peer.preload {
         return Err(Deny::Preload);
     }
+    if peer.library_path {
+        return Err(Deny::Preload);
+    }
     if let Some(exe) = peer.exe {
         if policy.allowed_exes.contains(&exe) {
-            if peer.library_path {
-                return Err(Deny::Preload);
-            }
             return Ok(());
         }
     }
-    // An AppImage runs from a FUSE mount that root may not even stat (no
-    // allow_other), so it is recognised by the APPIMAGE variable its runtime
-    // sets. AppRun sets LD_LIBRARY_PATH itself, so that is tolerated.
-    if let Some(appimage) = &peer.appimage {
-        if policy.allowed_appimages.iter().any(|a| a == appimage) {
-            return Ok(());
-        }
-    }
+    // Only the executable admits a peer. `APPIMAGE` (and anything else in the
+    // environment) is set by whoever starts the process, so it would let
+    // any program of the user pass as the agent; `policy.allowed_appimages`
+    // is therefore not consulted.
     if peer.exe.is_none() {
         return Err(Deny::UnknownExe);
     }
@@ -168,7 +175,30 @@ pub fn trusted_file(path: &Path) -> Result<ExeId, String> {
     if !meta.is_file() {
         return Err(format!("{} is not a regular file", canonical.display()));
     }
-    let mut cur: Option<&Path> = Some(&canonical);
+    trusted_chain(&canonical)?;
+    Ok(ExeId { dev: meta.dev(), ino: meta.ino() })
+}
+
+/// A directory the user cannot write to or swap: like [`trusted_file`].
+pub fn trusted_dir(path: &Path) -> Result<(), String> {
+    let canonical = std::fs::canonicalize(path).map_err(|e| format!("{}: {}", path.display(), e))?;
+    if !canonical.is_dir() {
+        return Err(format!("{} is not a directory", canonical.display()));
+    }
+    trusted_chain(&canonical)
+}
+
+/// Whether an `LD_LIBRARY_PATH` value only names directories the user cannot
+/// write to. An empty entry means the current directory, so it is refused.
+/// (An AppImage's AppRun, extracted to a root-owned directory, points it at
+/// its own libraries.)
+pub fn trusted_library_path(value: &str) -> bool {
+    value.split(':').all(|dir| dir.starts_with('/') && trusted_dir(Path::new(dir)).is_ok())
+}
+
+fn trusted_chain(canonical: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let mut cur: Option<&Path> = Some(canonical);
     while let Some(p) = cur {
         let m = std::fs::metadata(p).map_err(|e| format!("{}: {}", p.display(), e))?;
         if m.uid() != 0 {
@@ -179,7 +209,7 @@ pub fn trusted_file(path: &Path) -> Result<ExeId, String> {
         }
         cur = p.parent();
     }
-    Ok(ExeId { dev: meta.dev(), ino: meta.ino() })
+    Ok(())
 }
 
 impl Policy {
@@ -205,6 +235,15 @@ impl Policy {
                 Err(e) => log::debug!("capture service: not allowing {}: {}", path.display(), e),
             }
         }
+        if !allow_appimages.is_empty() {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| {
+                log::warn!(
+                    "capture service: allowed AppImages no longer admit clients (their APPIMAGE variable can be \
+                     set by any program); allow a root-owned extracted copy of the agent with --allow-exe instead"
+                )
+            });
+        }
         for path in allow_appimages {
             match trusted_file(path) {
                 Ok(_) => {
@@ -220,18 +259,21 @@ impl Policy {
 
 // --- Facts about a peer ------------------------------------------------------
 
-/// Values of the variables that matter, from a `/proc/<pid>/environ` blob.
-pub fn parse_environ(blob: &[u8]) -> (Option<String>, bool, bool) {
+/// Values of the variables that matter, from a `/proc/<pid>/environ` blob:
+/// `APPIMAGE`, whether `LD_PRELOAD`/`LD_AUDIT` is set, and `LD_LIBRARY_PATH`.
+pub fn parse_environ(blob: &[u8]) -> (Option<String>, bool, Option<String>) {
     let mut appimage = None;
     let mut preload = false;
-    let mut library_path = false;
+    let mut library_path = None;
     for entry in blob.split(|b| *b == 0) {
         let Some(eq) = entry.iter().position(|b| *b == b'=') else { continue };
         let (key, value) = (&entry[..eq], &entry[eq + 1..]);
         match key {
             b"APPIMAGE" => appimage = Some(String::from_utf8_lossy(value).into_owned()),
             b"LD_PRELOAD" | b"LD_AUDIT" if !value.is_empty() => preload = true,
-            b"LD_LIBRARY_PATH" if !value.is_empty() => library_path = true,
+            b"LD_LIBRARY_PATH" if !value.is_empty() => {
+                library_path = Some(String::from_utf8_lossy(value).into_owned())
+            }
             _ => {}
         }
     }
@@ -271,7 +313,10 @@ pub fn gather_peer_facts(pid: i32, uid: u32) -> PeerFacts {
     let environ = std::fs::read(format!("{}/environ", proc_dir));
     let environ_unreadable = environ.is_err();
     let (appimage, preload, library_path) = match environ {
-        Ok(blob) => parse_environ(&blob),
+        Ok(blob) => {
+            let (appimage, preload, library_path) = parse_environ(&blob);
+            (appimage, preload, library_path.is_some_and(|v| !trusted_library_path(&v)))
+        }
         // Unreadable environment: assume the worst (and say why).
         Err(_) => (None, true, true),
     };
@@ -280,6 +325,30 @@ pub fn gather_peer_facts(pid: i32, uid: u32) -> PeerFacts {
         .and_then(|s| parse_tracer_pid(&s))
         .is_none_or(|t| t != 0);
     PeerFacts { pid, uid, exe, exe_path, appimage, preload, library_path, environ_unreadable, traced }
+}
+
+/// Makes the calling process non-dumpable (`prctl(PR_SET_DUMPABLE, 0)`), for
+/// an agent to call once at startup. Other processes of the same user then
+/// can no longer attach a debugger to it or read its memory, environment or
+/// file descriptors through `/proc` (the kernel makes those root's), and no
+/// core dump is written. Reset by `execve`, inherited by `fork`.
+///
+/// The capture service does not require it, because it breaks legitimate
+/// use: xdg-desktop-portal and PipeWire identify a client through its
+/// `/proc/<pid>/root` and refuse it when that is unreadable, so a
+/// non-dumpable agent loses the portal capture path (the fallback when the
+/// service is missing) and its crash dumps. It also proves nothing at the
+/// time of the check: whoever starts the agent controls it before this call.
+/// An agent that captures only through the service can still call it to
+/// keep other programs of the user out of the frames in its memory.
+pub fn make_process_non_dumpable() -> std::io::Result<()> {
+    // SAFETY: PR_SET_DUMPABLE takes an integer and changes only this process.
+    let ret = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+    if ret == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }
 
 /// Refresh only the facts that can change while connected.
@@ -594,22 +663,38 @@ mod tests {
     }
 
     #[test]
-    fn appimage_is_matched_by_its_path() {
+    fn the_appimage_variable_admits_no_one() {
+        // Any program of the user can set APPIMAGE to the allowed path.
         let mut p = peer(1000, OTHER);
         p.appimage = Some("/opt/lunaris-agent/lunaris-agent.AppImage".into());
-        p.library_path = true; // AppRun sets it
-        assert_eq!(authorize(&p, Some(1000), &policy()), Ok(()));
-        p.appimage = Some("/home/u/evil.AppImage".into());
         assert_eq!(authorize(&p, Some(1000), &policy()), Err(Deny::ExeNotAllowed));
-        // LD_PRELOAD is refused for AppImages too.
-        p.appimage = Some("/opt/lunaris-agent/lunaris-agent.AppImage".into());
-        p.preload = true;
-        assert_eq!(authorize(&p, Some(1000), &policy()), Err(Deny::Preload));
-        // Root cannot stat a FUSE-mounted executable: still matched.
-        let mut p = peer(1000, OTHER);
+        // An executable root cannot stat (an AppImage's FUSE mount): refused.
         p.exe = None;
-        p.appimage = Some("/opt/lunaris-agent/lunaris-agent.AppImage".into());
+        assert_eq!(authorize(&p, Some(1000), &policy()), Err(Deny::UnknownExe));
+        // The allowed binary is admitted whatever APPIMAGE says.
+        let mut p = peer(1000, AGENT);
+        p.appimage = Some("/home/u/evil.AppImage".into());
         assert_eq!(authorize(&p, Some(1000), &policy()), Ok(()));
+    }
+
+    #[test]
+    fn library_path_only_of_root_owned_directories() {
+        // SAFETY: getuid has no preconditions.
+        let root = unsafe { libc::getuid() } == 0;
+        let lib = ["/usr/lib", "/lib"].iter().find(|d| Path::new(d).is_dir()).unwrap();
+        assert!(trusted_library_path(lib));
+        assert!(trusted_library_path(&format!("{lib}:/usr")));
+        // Relative and empty entries name the current directory.
+        assert!(!trusted_library_path("lib"));
+        assert!(!trusted_library_path(&format!("{lib}:")));
+        assert!(!trusted_library_path(""));
+        assert!(!trusted_library_path("/no/such/dir"));
+        if !root {
+            let home = std::env::temp_dir().join(format!("lunaris-ldpath-{}", std::process::id()));
+            std::fs::create_dir_all(&home).unwrap();
+            assert!(!trusted_library_path(&format!("{lib}:{}", home.display())));
+            let _ = std::fs::remove_dir_all(&home);
+        }
     }
 
     #[test]
@@ -623,10 +708,10 @@ mod tests {
     #[test]
     fn environ_parsing() {
         let blob = b"HOME=/home/u\0APPIMAGE=/opt/a.AppImage\0LD_LIBRARY_PATH=/tmp/x\0LD_PRELOAD=\0";
-        assert_eq!(parse_environ(blob), (Some("/opt/a.AppImage".into()), false, true));
-        let blob = b"LD_AUDIT=/x.so\0";
-        assert_eq!(parse_environ(blob), (None, true, false));
-        assert_eq!(parse_environ(b""), (None, false, false));
+        assert_eq!(parse_environ(blob), (Some("/opt/a.AppImage".into()), false, Some("/tmp/x".into())));
+        let blob = b"LD_AUDIT=/x.so\0LD_LIBRARY_PATH=\0";
+        assert_eq!(parse_environ(blob), (None, true, None));
+        assert_eq!(parse_environ(b""), (None, false, None));
     }
 
     #[test]
@@ -698,6 +783,38 @@ mod tests {
         let fd = pidfd_of(child.id() as i32).unwrap();
         child.wait().unwrap();
         assert!(!pidfd_alive(&fd), "a reaped child counts as alive");
+    }
+
+    #[test]
+    fn non_dumpable_helper() {
+        // In a child: the flag is inherited by every later fork of the test
+        // process otherwise.
+        // SAFETY: the child only calls prctl, reads a file and exits.
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0);
+        if pid == 0 {
+            use std::os::unix::fs::MetadataExt;
+            let code = if make_process_non_dumpable().is_err() {
+                1
+            // SAFETY: PR_GET_DUMPABLE has no arguments.
+            } else if unsafe { libc::prctl(libc::PR_GET_DUMPABLE) } != 0 {
+                2
+            // The kernel hands the process's /proc files to root.
+            } else if !std::fs::metadata("/proc/thread-self/status").is_ok_and(|m| m.uid() == 0) {
+                3
+            } else {
+                0
+            };
+            // SAFETY: leaving the forked child without running destructors.
+            unsafe { libc::_exit(code) };
+        }
+        let mut status = 0;
+        // SAFETY: waiting for our own child.
+        assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
+        assert!(libc::WIFEXITED(status), "child status {status}");
+        assert_eq!(libc::WEXITSTATUS(status), 0, "1: prctl failed, 2: still dumpable, 3: /proc not root's");
+        // SAFETY: PR_GET_DUMPABLE has no arguments.
+        assert_eq!(unsafe { libc::prctl(libc::PR_GET_DUMPABLE) }, 1, "the parent is unchanged");
     }
 
     #[test]

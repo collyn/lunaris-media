@@ -337,17 +337,39 @@ pub fn run_session(
     opts: &SessionOptions,
     stop: &AtomicBool,
 ) -> SessionEnd {
-    let mut peer = match authorizer.admit(conn) {
-        Ok(p) => p,
+    match authorizer.admit(conn) {
+        Ok(peer) => run_admitted(conn, peer, source, authorizer, opts, stop),
         Err(deny) => {
-            let _ = conn.send(
-                &Message::Error { code: ErrorCode::Unauthorized, message: deny.to_string() },
-                &[],
-            );
-            conn.drain(Duration::from_millis(300));
-            return SessionEnd::Refused;
+            let _ = conn.send(&refusal(&deny), &[]);
+            conn.drain(REFUSAL_LINGER);
+            SessionEnd::Refused
         }
-    };
+    }
+}
+
+/// How long a refused client gets to read its answer before the connection
+/// is closed (closing with its Hello unread would reset the connection).
+const REFUSAL_LINGER: Duration = Duration::from_millis(300);
+/// The same for a client turned away because all slots are taken.
+const BUSY_LINGER: Duration = Duration::from_millis(100);
+/// Refused or turned-away connections lingering at once. Past this many,
+/// further ones are answered and closed at once, so a flood of them costs
+/// the service neither threads nor client slots.
+const MAX_LINGERING: usize = 16;
+
+fn refusal(deny: &Deny) -> Message {
+    Message::Error { code: ErrorCode::Unauthorized, message: deny.to_string() }
+}
+
+/// Serve a client the authorizer has admitted.
+fn run_admitted(
+    conn: &Conn,
+    mut peer: PeerFacts,
+    source: &mut dyn FrameSource,
+    authorizer: &dyn Authorizer,
+    opts: &SessionOptions,
+    stop: &AtomicBool,
+) -> SessionEnd {
     let _ = conn.set_send_timeout(opts.send_timeout);
     match conn.recv(Some(opts.hello_timeout)) {
         Ok(Some((Message::Hello { version }, _))) if version == PROTOCOL_VERSION => {}
@@ -776,34 +798,75 @@ where
 {
     let make_source = Arc::new(make_source);
     let active = Arc::new(AtomicUsize::new(0));
+    let lingering = Arc::new(AtomicUsize::new(0));
     let mut workers: Vec<std::thread::JoinHandle<()>> = Vec::new();
     while !stop.load(Ordering::Relaxed) {
         workers.retain(|h| !h.is_finished());
         let Some(conn) = listener.accept(Some(Duration::from_millis(250)))? else { continue };
-        if active.load(Ordering::SeqCst) >= max_clients {
-            let _ = conn.set_send_timeout(Duration::from_millis(200));
-            let _ = conn.send(&Message::Error { code: ErrorCode::Busy, message: "too many clients".into() }, &[]);
-            conn.drain(Duration::from_millis(100));
+        let _ = conn.set_send_timeout(Duration::from_millis(200));
+        // Admit before counting: the socket is open to every local user, so
+        // only admitted clients may hold one of the `max_clients` slots.
+        // Admission reads /proc and logind only (it does not wait for the
+        // client), so it stays on this thread.
+        let peer = match authorizer.admit(&conn) {
+            Ok(peer) => peer,
+            Err(deny) => {
+                say_goodbye(conn, refusal(&deny), REFUSAL_LINGER, &lingering);
+                continue;
+            }
+        };
+        let took_slot = active
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < max_clients).then_some(n + 1))
+            .is_ok();
+        if !took_slot {
+            let busy = Message::Error { code: ErrorCode::Busy, message: "too many clients".into() };
+            say_goodbye(conn, busy, BUSY_LINGER, &lingering);
             continue;
         }
-        active.fetch_add(1, Ordering::SeqCst);
+        let session_active = active.clone();
         let (make_source, authorizer, opts, stop, active) =
             (make_source.clone(), authorizer.clone(), opts.clone(), stop.clone(), active.clone());
         let spawned = std::thread::Builder::new().name("lunaris-capsvc".into()).spawn(move || {
             let mut source = make_source();
-            let end = run_session(&conn, &mut source, authorizer.as_ref(), &opts, &stop);
+            let end = run_admitted(&conn, peer, &mut source, authorizer.as_ref(), &opts, &stop);
             log::debug!("capture service: session ended: {:?}", end);
             active.fetch_sub(1, Ordering::SeqCst);
         });
         match spawned {
             Ok(h) => workers.push(h),
-            Err(e) => log::warn!("capture service: cannot start a client thread: {}", e),
+            Err(e) => {
+                // The session never ran: give its slot back.
+                session_active.fetch_sub(1, Ordering::SeqCst);
+                log::warn!("capture service: cannot start a client thread: {}", e)
+            }
         }
     }
     for h in workers {
         let _ = h.join();
     }
     Ok(())
+}
+
+/// Answer a client that does not get a session, then let it read the answer
+/// on a short-lived thread, never on the accept loop: a client that keeps
+/// its end open must not hold up the next connection.
+fn say_goodbye(conn: Conn, msg: Message, linger: Duration, lingering: &Arc<AtomicUsize>) {
+    // A fresh connection has room for one message: this does not block.
+    let _ = conn.send(&msg, &[]);
+    let reserved = lingering
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < MAX_LINGERING).then_some(n + 1))
+        .is_ok();
+    if !reserved {
+        return;
+    }
+    let count = lingering.clone();
+    let spawned = std::thread::Builder::new().name("lunaris-capsvc-bye".into()).spawn(move || {
+        conn.drain(linger);
+        count.fetch_sub(1, Ordering::SeqCst);
+    });
+    if spawned.is_err() {
+        lingering.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 static SIGNALLED: AtomicBool = AtomicBool::new(false);

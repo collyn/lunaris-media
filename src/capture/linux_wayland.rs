@@ -933,17 +933,36 @@ fn run_pipewire_loop(
             // Shared-memory buffers (only BGRx/BGRA are offered for these).
             let offset = chunk.offset as usize;
             let size = chunk.size as usize;
-            let stride = chunk.stride as u32;
-            let data: Option<Vec<u8>> = if !spa_data.data.is_null()
-                && offset.saturating_add(size) <= spa_data.maxsize as usize
-            {
+            // The chunk must hold the whole picture the encoder will read
+            // (stride x height); a short or negative-stride chunk is dropped.
+            let Some(stride) = shm_frame_stride(chunk.size, chunk.stride, width, height) else {
+                log::warn!(
+                    "PipeWire: buffer of {} bytes (stride {}) cannot hold {}x{}; dropping frame",
+                    chunk.size,
+                    chunk.stride,
+                    width,
+                    height
+                );
+                requeue(raw_buf);
+                return;
+            };
+            let in_buffer = offset
+                .checked_add(size)
+                .is_some_and(|end| end <= spa_data.maxsize as usize);
+            let data: Option<Vec<u8>> = if !in_buffer {
+                log::warn!("PipeWire: chunk outside its buffer; dropping frame");
+                None
+            } else if !spa_data.data.is_null() {
                 // MAP_BUFFERS maps MemFd too, so `data` is usually valid.
                 Some(unsafe {
                     std::slice::from_raw_parts((spa_data.data as *const u8).add(offset), size)
                         .to_vec()
                 })
-            } else if spa_data.type_ == spa::SPA_DATA_MemFd && spa_data.fd >= 0 {
-                let map_size = offset.saturating_add(size);
+            } else if spa_data.type_ == spa::SPA_DATA_MemFd
+                && spa_data.fd >= 0
+                && memfd_holds(spa_data.fd as i32, offset + size)
+            {
+                let map_size = offset + size;
                 let mapped = unsafe {
                     libc::mmap(
                         std::ptr::null_mut(),
@@ -1056,7 +1075,8 @@ fn extract_cursor_meta(
             return None;
         }
         let meta = &*meta_ptr;
-        if meta.data.is_null() || meta.size == 0 {
+        let cursor_meta_size = std::mem::size_of::<pipewire::spa::sys::spa_meta_cursor>() as u32;
+        if meta.data.is_null() || meta.size < cursor_meta_size {
             return None;
         }
         let cursor = &*(meta.data as *const pipewire::spa::sys::spa_meta_cursor);
@@ -1070,45 +1090,35 @@ fn extract_cursor_meta(
         let hotspot_x = cursor.hotspot.x;
         let hotspot_y = cursor.hotspot.y;
 
-        // Check if bitmap data is available
-        let cursor_meta_size = std::mem::size_of::<pipewire::spa::sys::spa_meta_cursor>() as u32;
-        let image = if cursor.bitmap_offset >= cursor_meta_size {
+        // The bitmap header and its pixels must lie inside the meta region
+        // (the compositor fills the offsets; a wrong one must not make us
+        // read past it).
+        let image = if bitmap_header_in_meta(meta.size, cursor.bitmap_offset) {
             let bitmap_ptr = (meta.data as *const u8).add(cursor.bitmap_offset as usize)
                 as *const pipewire::spa::sys::spa_meta_bitmap;
-            let bitmap = &*bitmap_ptr;
-            let bitmap_meta_size =
-                std::mem::size_of::<pipewire::spa::sys::spa_meta_bitmap>() as u32;
-
-            if bitmap.offset >= bitmap_meta_size
-                && bitmap.size.width > 0
-                && bitmap.size.height > 0
-            {
-                let pixel_data =
-                    (bitmap_ptr as *const u8).add(bitmap.offset as usize);
-                let width = bitmap.size.width;
-                let height = bitmap.size.height;
-                let stride = bitmap.stride as u32;
-                let expected_len = (stride * height) as usize;
-
-                // Convert pixel data to RGBA based on the spa_video_format
-                let rgba = convert_cursor_bitmap_to_rgba(
-                    pixel_data,
-                    expected_len,
-                    bitmap.format,
-                    width,
-                    height,
-                    stride,
-                );
-
-                rgba.map(|data| CursorImage {
-                    width,
-                    height,
-                    hotspot_x: hotspot_x.max(0) as u32,
-                    hotspot_y: hotspot_y.max(0) as u32,
-                    rgba_data: data,
-                })
-            } else {
-                None
+            let bitmap = std::ptr::read_unaligned(bitmap_ptr);
+            let width = bitmap.size.width;
+            let height = bitmap.size.height;
+            match bitmap_pixels_in_meta(
+                meta.size,
+                cursor.bitmap_offset,
+                bitmap.offset,
+                width,
+                height,
+                bitmap.stride,
+            ) {
+                Some((start, len)) => {
+                    let src = std::slice::from_raw_parts((meta.data as *const u8).add(start), len);
+                    convert_cursor_bitmap_to_rgba(src, bitmap.format, width, height, bitmap.stride as usize)
+                        .map(|data| CursorImage {
+                            width,
+                            height,
+                            hotspot_x: hotspot_x.max(0) as u32,
+                            hotspot_y: hotspot_y.max(0) as u32,
+                            rgba_data: data,
+                        })
+                }
+                None => None,
             }
         } else {
             None
@@ -1125,25 +1135,89 @@ fn extract_cursor_meta(
     }
 }
 
-/// Convert cursor bitmap pixel data from a spa_video_format to RGBA.
+/// Largest cursor bitmap accepted, in pixels per side (cursors are at most
+/// a few hundred pixels; this bounds the allocation).
+const MAX_CURSOR_SIDE: u32 = 1024;
+
+/// Whether a `spa_meta_bitmap` header at `bitmap_offset` lies inside a cursor
+/// meta region of `meta_size` bytes (after the `spa_meta_cursor` itself).
+fn bitmap_header_in_meta(meta_size: u32, bitmap_offset: u32) -> bool {
+    let cursor = std::mem::size_of::<pipewire::spa::sys::spa_meta_cursor>() as u64;
+    let header = std::mem::size_of::<pipewire::spa::sys::spa_meta_bitmap>() as u64;
+    let offset = u64::from(bitmap_offset);
+    offset >= cursor && offset + header <= u64::from(meta_size)
+}
+
+/// Where the cursor pixels lie in the meta region, as (start, length) from
+/// the region's start: `height` rows of `width` 4-byte pixels, `stride`
+/// apart, at `pixels_offset` from the bitmap header. `None` when any of it
+/// falls outside the region or the sizes make no sense.
+fn bitmap_pixels_in_meta(
+    meta_size: u32,
+    bitmap_offset: u32,
+    pixels_offset: u32,
+    width: u32,
+    height: u32,
+    stride: i32,
+) -> Option<(usize, usize)> {
+    let header = std::mem::size_of::<pipewire::spa::sys::spa_meta_bitmap>() as u64;
+    if u64::from(pixels_offset) < header
+        || width == 0
+        || height == 0
+        || width > MAX_CURSOR_SIDE
+        || height > MAX_CURSOR_SIDE
+    {
+        return None;
+    }
+    let row = u64::from(width) * 4;
+    let stride = u64::try_from(stride).ok().filter(|s| *s >= row)?;
+    let start = u64::from(bitmap_offset) + u64::from(pixels_offset);
+    let len = stride * (u64::from(height) - 1) + row;
+    (start + len <= u64::from(meta_size)).then_some((start as usize, len as usize))
+}
+
+/// The stride of a shared-memory frame whose chunk (`size` bytes, `stride`
+/// from the producer) holds a whole `width`x`height` BGRA picture. The
+/// encoder reads `stride * height` bytes, so a chunk shorter than that, or a
+/// stride shorter than a row (or negative), is refused.
+fn shm_frame_stride(size: u32, stride: i32, width: u32, height: u32) -> Option<u32> {
+    let stride = u32::try_from(stride).ok()?;
+    let fits = width > 0
+        && height > 0
+        && u64::from(stride) >= u64::from(width) * 4
+        && u64::from(stride) * u64::from(height) <= u64::from(size);
+    fits.then_some(stride)
+}
+
+/// Whether the memfd `fd` is at least `len` bytes long: mapping past its end
+/// and reading there would kill the process with SIGBUS.
+fn memfd_holds(fd: i32, len: usize) -> bool {
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: fstat writes into `st` only.
+    if unsafe { libc::fstat(fd, &mut st) } != 0 {
+        return false;
+    }
+    u64::try_from(st.st_size).is_ok_and(|size| size >= len as u64)
+}
+
+/// Convert cursor bitmap pixel data from a spa_video_format to RGBA. `src`
+/// holds `height` rows of `width` 4-byte pixels, `stride` bytes apart.
 fn convert_cursor_bitmap_to_rgba(
-    raw: *const u8,
-    raw_len: usize,
+    src: &[u8],
     format: u32,
     width: u32,
     height: u32,
-    stride: u32,
+    stride: usize,
 ) -> Option<Vec<u8>> {
     use pipewire::spa::sys::*;
-    let expected = (stride * height) as usize;
-    if raw_len < expected {
+    let row = width as usize * 4;
+    if height == 0 || stride < row || src.len() < stride * (height as usize - 1) + row {
         return None;
     }
-    let src = unsafe { std::slice::from_raw_parts(raw, expected) };
-    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    let mut rgba = Vec::with_capacity(row * height as usize);
 
-    for row in 0..height {
-        let row_offset = (row * stride) as usize;
+    for row in 0..height as usize {
+        let row_offset = row * stride;
         for col in 0..width {
             let px_offset = row_offset + (col * 4) as usize;
             if px_offset + 4 > src.len() {
@@ -1200,7 +1274,74 @@ fn convert_cursor_bitmap_to_rgba(
 
 #[cfg(test)]
 mod tests {
-    use super::scale_coord;
+    use super::*;
+
+    #[test]
+    fn cursor_bitmap_must_lie_inside_the_meta() {
+        let cursor = std::mem::size_of::<pipewire::spa::sys::spa_meta_cursor>() as u32;
+        let header = std::mem::size_of::<pipewire::spa::sys::spa_meta_bitmap>() as u32;
+        // What PipeWire producers lay out: cursor, bitmap header, 64x64 BGRA.
+        let size = cursor + header + 64 * 64 * 4;
+        assert!(bitmap_header_in_meta(size, cursor));
+        assert_eq!(
+            bitmap_pixels_in_meta(size, cursor, header, 64, 64, 256),
+            Some(((cursor + header) as usize, 64 * 64 * 4))
+        );
+        // Header overlapping the cursor struct, or past the end.
+        assert!(!bitmap_header_in_meta(size, 0));
+        assert!(!bitmap_header_in_meta(size, size - header + 1));
+        assert!(!bitmap_header_in_meta(size, u32::MAX));
+        // Pixels past the end (wrong size, offset or stride).
+        assert_eq!(bitmap_pixels_in_meta(size, cursor, header, 64, 65, 256), None);
+        assert_eq!(bitmap_pixels_in_meta(size, cursor, header + 4, 64, 64, 256), None);
+        assert_eq!(bitmap_pixels_in_meta(size, cursor, u32::MAX, 64, 64, 256), None);
+        assert_eq!(bitmap_pixels_in_meta(size, cursor, header, 64, 64, 260), None);
+        // Pixels overlapping the header, a negative or short stride, absurd sizes.
+        assert_eq!(bitmap_pixels_in_meta(size, cursor, 0, 64, 64, 256), None);
+        assert_eq!(bitmap_pixels_in_meta(size, cursor, header, 64, 64, -256), None);
+        assert_eq!(bitmap_pixels_in_meta(size, cursor, header, 64, 64, 255), None);
+        assert_eq!(bitmap_pixels_in_meta(u32::MAX, cursor, header, 1 << 20, 1, 1 << 22), None);
+        assert_eq!(bitmap_pixels_in_meta(size, cursor, header, 0, 64, 256), None);
+        // The last row needs no padding.
+        let tight = cursor + header + 63 * 300 + 256;
+        assert!(bitmap_pixels_in_meta(tight, cursor, header, 64, 64, 300).is_some());
+        assert!(bitmap_pixels_in_meta(tight - 1, cursor, header, 64, 64, 300).is_none());
+    }
+
+    #[test]
+    fn cursor_conversion_checks_its_input() {
+        use pipewire::spa::sys::SPA_VIDEO_FORMAT_BGRA;
+        // 1x2 BGRA, rows 8 bytes apart.
+        let src = [1, 2, 3, 4, 0, 0, 0, 0, 5, 6, 7, 8];
+        assert_eq!(
+            convert_cursor_bitmap_to_rgba(&src, SPA_VIDEO_FORMAT_BGRA, 1, 2, 8),
+            Some(vec![3, 2, 1, 4, 7, 6, 5, 8])
+        );
+        assert_eq!(convert_cursor_bitmap_to_rgba(&src[..11], SPA_VIDEO_FORMAT_BGRA, 1, 2, 8), None);
+        assert_eq!(convert_cursor_bitmap_to_rgba(&src, SPA_VIDEO_FORMAT_BGRA, 3, 1, 8), None);
+    }
+
+    #[test]
+    fn shm_frames_must_hold_the_whole_picture() {
+        assert_eq!(shm_frame_stride(1280 * 4 * 720, 1280 * 4, 1280, 720), Some(5120));
+        assert_eq!(shm_frame_stride(5184 * 720, 5184, 1280, 720), Some(5184));
+        assert_eq!(shm_frame_stride(1280 * 4 * 720 - 1, 1280 * 4, 1280, 720), None);
+        assert_eq!(shm_frame_stride(u32::MAX, -5120, 1280, 720), None);
+        assert_eq!(shm_frame_stride(u32::MAX, 4000, 1280, 720), None);
+        assert_eq!(shm_frame_stride(u32::MAX, 5120, 0, 720), None);
+    }
+
+    #[test]
+    fn memfd_length_is_checked_before_mapping() {
+        use std::os::fd::AsRawFd;
+        let f = std::fs::File::from(
+            nix::sys::memfd::memfd_create(c"lunaris-test", nix::sys::memfd::MFdFlags::empty()).unwrap(),
+        );
+        f.set_len(4096).unwrap();
+        assert!(memfd_holds(f.as_raw_fd(), 4096));
+        assert!(!memfd_holds(f.as_raw_fd(), 4097));
+        assert!(!memfd_holds(-1, 1));
+    }
 
     #[test]
     fn cursor_coordinates_follow_encoder_size() {

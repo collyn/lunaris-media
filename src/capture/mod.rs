@@ -44,9 +44,33 @@ use crate::error::MediaError;
 use crate::types::*;
 use gpu_buffer::GpuBuffer;
 
+/// Whether the host's pointer is left out of the captured picture. It starts
+/// from `LUNARIS_HIDE_HOST_CURSOR` (set = hidden) and is then changed with
+/// [`set_host_cursor_hidden`]: a process-wide flag, so the agent can toggle it
+/// during a session without `std::env::set_var`, which races with every other
+/// thread reading the environment.
+fn host_cursor_hidden_flag() -> &'static std::sync::atomic::AtomicBool {
+    static FLAG: std::sync::OnceLock<std::sync::atomic::AtomicBool> = std::sync::OnceLock::new();
+    FLAG.get_or_init(|| {
+        std::sync::atomic::AtomicBool::new(std::env::var_os("LUNARIS_HIDE_HOST_CURSOR").is_some())
+    })
+}
+
+/// Hides (`true`) or shows the host's pointer in captured frames, for every
+/// capture backend of this process. It takes effect on the next frame.
+pub fn set_host_cursor_hidden(hidden: bool) {
+    host_cursor_hidden_flag().store(hidden, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the host's pointer is left out of captured frames: the last
+/// [`set_host_cursor_hidden`], or `LUNARIS_HIDE_HOST_CURSOR` before any call.
+pub fn host_cursor_hidden() -> bool {
+    host_cursor_hidden_flag().load(std::sync::atomic::Ordering::Relaxed)
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn should_embed_host_cursor() -> bool {
-    if std::env::var("LUNARIS_HIDE_HOST_CURSOR").is_ok() {
+    if host_cursor_hidden() {
         return false;
     }
 
@@ -545,5 +569,18 @@ mod tests {
         assert_eq!(wayland_capture_preference(), Pref::Portal);
         set_wayland_capture_preference(Pref::Auto);
         assert_eq!(wayland_capture_preference(), Pref::Auto);
+    }
+
+    #[test]
+    fn host_cursor_toggles_without_the_environment() {
+        // The only test that touches the process-wide flag.
+        let before = super::host_cursor_hidden();
+        super::set_host_cursor_hidden(true);
+        assert!(super::host_cursor_hidden());
+        #[cfg(target_os = "linux")]
+        assert!(!super::should_embed_host_cursor());
+        super::set_host_cursor_hidden(false);
+        assert!(!super::host_cursor_hidden());
+        super::set_host_cursor_hidden(before);
     }
 }

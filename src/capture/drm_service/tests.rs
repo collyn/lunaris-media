@@ -153,18 +153,21 @@ impl FrameSource for FakeSource {
 struct FakeAuth {
     admit: AtomicBool,
     active: AtomicBool,
+    /// Refuse this many connections (other local users), then admit.
+    refuse_next: AtomicU32,
 }
 
 impl FakeAuth {
     fn new() -> Arc<Self> {
-        Arc::new(FakeAuth { admit: AtomicBool::new(true), active: AtomicBool::new(true) })
+        Arc::new(FakeAuth { admit: AtomicBool::new(true), active: AtomicBool::new(true), refuse_next: AtomicU32::new(0) })
     }
 }
 
 impl Authorizer for FakeAuth {
     fn admit(&self, conn: &Conn) -> Result<PeerFacts, Deny> {
         let cred = conn.peer_cred().map_err(|_| Deny::ProcessGone)?;
-        if self.admit.load(Ordering::SeqCst) {
+        let refuse = self.refuse_next.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
+        if self.admit.load(Ordering::SeqCst) && !refuse {
             Ok(PeerFacts { pid: cred.pid, uid: cred.uid, ..Default::default() })
         } else {
             Err(Deny::ExeNotAllowed)
@@ -452,10 +455,13 @@ struct Server {
 
 impl Server {
     fn start(path: &std::path::Path, source: FakeSource, max_clients: usize) -> Server {
+        Self::start_with(path, source, max_clients, FakeAuth::new())
+    }
+    fn start_with(path: &std::path::Path, source: FakeSource, max_clients: usize, auth: Arc<FakeAuth>) -> Server {
         let listener = Listener::bind(path, 0o666).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
-        let auth: Arc<dyn Authorizer> = FakeAuth::new();
+        let auth: Arc<dyn Authorizer> = auth;
         let thread = std::thread::spawn(move || {
             serve_with(&listener, move || source.clone(), auth, fast_opts(), max_clients, stop2).unwrap();
         });
@@ -652,6 +658,49 @@ fn too_many_clients_are_turned_away() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(50));
     }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// Other local users can connect (the socket is 0666) but are refused: they
+/// must neither take a client slot nor hold up the accept loop while their
+/// refusal lingers, or the agent would be told "too many clients".
+#[test]
+fn refused_clients_take_no_slot() {
+    let path = temp_socket("refused");
+    let auth = FakeAuth::new();
+    auth.refuse_next.store(8, Ordering::SeqCst);
+    let server = Server::start_with(&path, FakeSource::new("e2e-refused"), 1, auth.clone());
+    // Connect, say Hello, then neither read nor close: every refusal lingers
+    // for its full time.
+    let intruders: Vec<Conn> = (0..8)
+        .map(|_| {
+            let c = Conn::connect(&path).unwrap();
+            c.send(&Message::Hello { version: PROTOCOL_VERSION }, &[]).unwrap();
+            c
+        })
+        .collect();
+    let t = Instant::now();
+    let agent = ServiceClient::connect(&path, Duration::from_secs(2)).expect("the agent was turned away");
+    assert!(t.elapsed() < Duration::from_millis(400), "accepting waited on refused clients: {:?}", t.elapsed());
+    assert_eq!(auth.refuse_next.load(Ordering::SeqCst), 0);
+    for c in &intruders {
+        match c.recv(Some(Duration::from_secs(1))) {
+            Ok(Some((Message::Error { code: ErrorCode::Unauthorized, .. }, _))) => {}
+            other => panic!("{:?}", other.map(|m| m.map(|(m, _)| m.kind()))),
+        }
+    }
+    // The one slot is the agent's; a second admitted client is busy, and
+    // its answer does not hold up the next accept either.
+    let t = Instant::now();
+    let busy = Conn::connect(&path).unwrap();
+    busy.send(&Message::Hello { version: PROTOCOL_VERSION }, &[]).unwrap();
+    match ServiceClient::connect(&path, Duration::from_secs(2)) {
+        Err(ClientError::Protocol(m)) => assert!(m.contains("too many")),
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+    assert!(t.elapsed() < Duration::from_millis(400), "accepting waited on a busy client: {:?}", t.elapsed());
+    drop((agent, busy, intruders));
     server.shutdown();
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
