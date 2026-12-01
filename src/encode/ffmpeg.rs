@@ -243,6 +243,7 @@ fn hw_pix_fmt(hw_type: HwAccelType) -> ffi::AVPixelFormat {
         HwAccelType::Nvenc => ffi::AVPixelFormat::AV_PIX_FMT_CUDA,
         HwAccelType::Amf => ffi::AVPixelFormat::AV_PIX_FMT_D3D11,
         HwAccelType::Qsv => ffi::AVPixelFormat::AV_PIX_FMT_QSV,
+        HwAccelType::VideoToolbox => ffi::AVPixelFormat::AV_PIX_FMT_VIDEOTOOLBOX,
         _ => ffi::AVPixelFormat::AV_PIX_FMT_YUV420P,
     }
 }
@@ -1308,6 +1309,11 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
         // video.cpp:2052, 2283-2297): when `avcodec_open2` fails and the
         // codec has fallback options, everything is built again (a fresh
         // AVCodecContext) and opened once more with the fallback options.
+        if result.is_err() && open_failed && hw_type == HwAccelType::VideoToolbox && config.low_latency {
+            log::info!("Retrying VideoToolbox without low-latency rate control (not on this GPU)");
+            let mut open_failed = false;
+            return self.try_initialize_encoder_once(config, encoder_name, hw_type, vaapi_cqp, true, &mut open_failed);
+        }
         let def = Self::sunshine_def(hw_type, config.codec);
         if let (true, true, Some(def)) = (result.is_err(), open_failed, def) {
             let format = def.codec_from_video_format(sunshine_video_format(config.codec));
@@ -1440,7 +1446,11 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
                 false
             };
 
-            let has_hw_frames = matches!(hw_type, HwAccelType::Vaapi | HwAccelType::Nvenc) || is_d3d11;
+            // macOS: VideoToolbox frames, so captured CVPixelBuffers go in
+            // without a copy (CPU frames are uploaded into its pool).
+            let has_hw_frames = matches!(hw_type, HwAccelType::Vaapi | HwAccelType::Nvenc)
+                || is_d3d11
+                || (cfg!(target_os = "macos") && hw_type == HwAccelType::VideoToolbox);
 
             if is_hw_encoder(hw_type) {
                 if is_d3d11 {
@@ -1456,7 +1466,12 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
                 (*codec_ctx).pix_fmt = ffi::AVPixelFormat::AV_PIX_FMT_YUV420P;
             }
 
-            if config.low_latency && sunshine_def.is_none() {
+            // VideoToolbox's low-latency rate control (what LOW_DELAY asks
+            // for) exists on Apple Silicon only; an AMD or Intel encoder
+            // refuses to open with it, so the retry goes without (Sunshine's
+            // fallback for h264_videotoolbox: flags -low_delay).
+            let vt_fallback = retry && hw_type == HwAccelType::VideoToolbox;
+            if config.low_latency && sunshine_def.is_none() && !vt_fallback {
                 (*codec_ctx).flags |= ffi::AV_CODEC_FLAG_LOW_DELAY as libc::c_int;
             }
         }
@@ -1476,7 +1491,9 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
             false
         };
 
-        let has_hw_frames = matches!(hw_type, HwAccelType::Vaapi | HwAccelType::Nvenc) || is_d3d11;
+        let has_hw_frames = matches!(hw_type, HwAccelType::Vaapi | HwAccelType::Nvenc)
+            || is_d3d11
+            || (cfg!(target_os = "macos") && hw_type == HwAccelType::VideoToolbox);
 
         if is_hw_encoder(hw_type) && has_hw_frames {
             let ret = if is_d3d11 {
@@ -1531,6 +1548,7 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
                         )
                     }
                     HwAccelType::Nvenc => (ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_CUDA, None),
+                    HwAccelType::VideoToolbox => (ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VIDEOTOOLBOX, None),
                     _ => (ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_NONE, None),
                 };
 
@@ -2866,6 +2884,44 @@ impl VideoEncoder for FfmpegEncoder {
                     (*self.frame).height = config.height as libc::c_int;
                     self.frame
                 } }
+            }
+
+            // Zero copy on macOS (Sunshine nv12_zero_device.cpp): the
+            // captured CVPixelBuffer goes to VideoToolbox as it is: data[3]
+            // holds it (AV_PIX_FMT_VIDEOTOOLBOX) and buf[0] a retain of it, so
+            // avcodec_send_frame takes a reference instead of a deep copy.
+            #[cfg(target_os = "macos")]
+            GpuBuffer::CVPixelBuffer { pixel_buffer } => {
+                if self.hw_frames_ctx.is_null() {
+                    return Err(MediaError::EncodeError(
+                        "a CVPixelBuffer needs the VideoToolbox encoder (no hardware frames)".into(),
+                    ));
+                }
+                unsafe extern "C" fn release_pixel_buffer(_opaque: *mut libc::c_void, data: *mut u8) {
+                    if let Some(pb) = std::ptr::NonNull::new(data as *mut objc2_core_video::CVPixelBuffer) {
+                        drop(objc2_core_foundation::CFRetained::from_raw(pb));
+                    }
+                }
+                let pb = std::ptr::NonNull::new(*pixel_buffer as *mut objc2_core_video::CVPixelBuffer)
+                    .ok_or_else(|| MediaError::EncodeError("empty CVPixelBuffer".into()))?;
+                unsafe {
+                    ffi::av_frame_unref(self.frame);
+                    // A retain owned by the AVBuffer, released when FFmpeg
+                    // (and VideoToolbox) are done with the frame.
+                    let held = objc2_core_foundation::CFRetained::into_raw(objc2_core_foundation::CFRetained::retain(pb));
+                    (*self.frame).buf[0] =
+                        ffi::av_buffer_create(held.as_ptr() as *mut u8, 0, Some(release_pixel_buffer), ptr::null_mut(), 0);
+                    if (*self.frame).buf[0].is_null() {
+                        release_pixel_buffer(ptr::null_mut(), held.as_ptr() as *mut u8);
+                        return Err(MediaError::EncodeError("av_buffer_create failed".into()));
+                    }
+                    (*self.frame).data[3] = pb.as_ptr() as *mut u8;
+                    (*self.frame).format = ffi::AVPixelFormat::AV_PIX_FMT_VIDEOTOOLBOX as libc::c_int;
+                    (*self.frame).width = config.width as libc::c_int;
+                    (*self.frame).height = config.height as libc::c_int;
+                    (*self.frame).hw_frames_ctx = ffi::av_buffer_ref(self.hw_frames_ctx);
+                }
+                self.frame
             }
 
             #[cfg(target_os = "linux")]

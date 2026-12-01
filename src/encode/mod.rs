@@ -15,6 +15,8 @@ pub mod ffmpeg;
 pub mod sunshine_tables;
 #[cfg(target_os = "linux")]
 pub mod vaapi_dmabuf;
+#[cfg(target_os = "macos")]
+pub mod videotoolbox;
 #[cfg(target_os = "windows")]
 pub mod windows_amf;
 #[cfg(target_os = "windows")]
@@ -467,13 +469,101 @@ pub fn probe_encoder(codec: VideoCodec, width: u32, height: u32, fps: u32) -> Op
 
 /// Like [`probe_encoder`], trying hardware encoders only: `None` when no
 /// hardware encoder opens (a software one is never opened to find out).
+/// macOS: H.264 / HEVC through VideoToolbox itself ([`videotoolbox`]: each
+/// frame's packet as soon as it is made), FFmpeg for the rest (AV1, 4:4:4)
+/// and when that fails. `LUNARIS_MAC_ENCODER=ffmpeg` keeps to FFmpeg.
+#[cfg(target_os = "macos")]
+enum MacEncoderBackend {
+    Native(videotoolbox::VideoToolboxEncoder),
+    Ffmpeg(ffmpeg::FfmpegEncoder),
+}
+
+#[cfg(target_os = "macos")]
+struct MacAutoEncoder {
+    backend: Option<MacEncoderBackend>,
+}
+
+#[cfg(target_os = "macos")]
+impl MacAutoEncoder {
+    fn backend(&mut self) -> Result<&mut dyn VideoEncoder, MediaError> {
+        match self.backend.as_mut() {
+            Some(MacEncoderBackend::Native(e)) => Ok(e),
+            Some(MacEncoderBackend::Ffmpeg(e)) => Ok(e),
+            None => Err(MediaError::EncoderNotInitialized),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl VideoEncoder for MacAutoEncoder {
+    fn initialize(&mut self, config: &EncoderConfig) -> Result<(), MediaError> {
+        self.shutdown();
+        let wants_ffmpeg = config.force_ffmpeg
+            || std::env::var("LUNARIS_MAC_ENCODER").is_ok_and(|v| v.eq_ignore_ascii_case("ffmpeg"));
+        if !wants_ffmpeg && !config.yuv444 && videotoolbox::VideoToolboxEncoder::supports(config.codec) {
+            let mut encoder = videotoolbox::VideoToolboxEncoder::new();
+            match encoder.initialize(config) {
+                Ok(()) => {
+                    self.backend = Some(MacEncoderBackend::Native(encoder));
+                    return Ok(());
+                }
+                Err(e) => log::warn!("VideoToolbox encoder: {e}; using FFmpeg's"),
+            }
+        }
+        let mut encoder = ffmpeg::FfmpegEncoder::new()?;
+        encoder.initialize(config)?;
+        self.backend = Some(MacEncoderBackend::Ffmpeg(encoder));
+        Ok(())
+    }
+
+    fn encode(&mut self, buffer: &GpuBuffer, pts_us: u64) -> Result<Vec<EncodedVideoFrame>, MediaError> {
+        self.backend()?.encode(buffer, pts_us)
+    }
+
+    fn request_keyframe(&mut self) {
+        if let Ok(e) = self.backend() {
+            e.request_keyframe();
+        }
+    }
+
+    fn set_bitrate(&mut self, bitrate_kbps: u32) -> Result<(), MediaError> {
+        self.backend()?.set_bitrate(bitrate_kbps)
+    }
+
+    fn set_fps(&mut self, fps: u32) -> Result<(), MediaError> {
+        self.backend()?.set_fps(fps)
+    }
+
+    fn encoder_info(&self) -> EncoderInfo {
+        match self.backend.as_ref() {
+            Some(MacEncoderBackend::Native(e)) => e.encoder_info(),
+            Some(MacEncoderBackend::Ffmpeg(e)) => e.encoder_info(),
+            None => EncoderInfo { name: "none".into(), hw_type: HwAccelType::VideoToolbox, supported_codecs: vec![] },
+        }
+    }
+
+    fn flush(&mut self) -> Result<Vec<EncodedVideoFrame>, MediaError> {
+        match self.backend() {
+            Ok(e) => e.flush(),
+            Err(_) => Ok(vec![]),
+        }
+    }
+
+    fn shutdown(&mut self) {
+        if let Ok(e) = self.backend() {
+            e.shutdown();
+        }
+        self.backend = None;
+    }
+}
+
 pub fn probe_hardware_encoder(codec: VideoCodec, width: u32, height: u32, fps: u32) -> Option<EncoderInfo> {
     probe_encoder_with(codec, width, height, fps, true)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn probe_encoder_with(codec: VideoCodec, width: u32, height: u32, fps: u32, hardware_only: bool) -> Option<EncoderInfo> {
-    let mut encoder = ffmpeg::FfmpegEncoder::new().ok()?;
+    let mut encoder = create_encoder().ok()?;
     let config = EncoderConfig {
         codec,
         width,
@@ -768,9 +858,14 @@ pub fn create_encoder() -> Result<Box<dyn VideoEncoder>, MediaError> {
         return Ok(Box::new(WindowsAutoEncoder::new()));
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
         return Ok(Box::new(ffmpeg::FfmpegEncoder::new()?));
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        return Ok(Box::new(MacAutoEncoder { backend: None }));
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]

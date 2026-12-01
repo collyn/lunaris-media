@@ -102,10 +102,12 @@ pub enum GpuBuffer {
         array_index: u32,
     },
 
-    /// macOS: CVPixelBuffer backed by IOSurface in GPU memory.
+    /// macOS: CVPixelBuffer backed by an IOSurface in GPU memory, as
+    /// ScreenCaptureKit delivers it (NV12); VideoToolbox encodes it without
+    /// a copy. The buffer owns one retain of it, released on drop.
     #[cfg(target_os = "macos")]
     CVPixelBuffer {
-        /// Pointer to the CVPixelBufferRef.
+        /// The CVPixelBufferRef (+1).
         pixel_buffer: *mut std::ffi::c_void,
     },
 
@@ -159,6 +161,13 @@ impl std::fmt::Debug for GpuBuffer {
 
 impl Drop for GpuBuffer {
     fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        if let GpuBuffer::CVPixelBuffer { pixel_buffer } = self {
+            if let Some(pb) = std::ptr::NonNull::new(*pixel_buffer as *mut objc2_core_video::CVPixelBuffer) {
+                // SAFETY: the variant owns one retain of the buffer.
+                drop(unsafe { objc2_core_foundation::CFRetained::from_raw(pb) });
+            }
+        }
         #[cfg(target_os = "linux")]
         if let GpuBuffer::DmaBuf { fd, .. } = self {
             if *fd >= 0 {

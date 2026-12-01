@@ -35,6 +35,8 @@ pub mod linux_x11;
 pub mod egl_import;
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) mod macos_sck;
 #[cfg(target_os = "windows")]
 pub mod windows;
 

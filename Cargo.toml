@@ -55,7 +55,24 @@ windows = { version = "0.62", features = [
 [target.'cfg(target_os = "macos")'.dependencies]
 # FFmpeg raw FFI for hardware contexts
 ffmpeg-next = "8"
-screencapturekit = "0.3"
+# capture/macos.rs: ScreenCaptureKit through the objc2 bindings (no Swift
+# build step: the `screencapturekit` crate needs the macOS 26 SDK).
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-screen-capture-kit = "0.3"
+objc2-core-media = "0.3"
+objc2-core-video = "0.3"
+objc2-core-foundation = "0.3"
+# audio/macos.rs: the sample buffers' AudioBufferList.
+objc2-core-audio-types = "0.3"
+block2 = "0.6"
+dispatch2 = "0.3"
+# Displays, pointer position, input events (CGEvent).
+core-graphics = { version = "0.25", features = ["highsierra"] }
+# macos_permissions.rs: the options dictionary of AXIsProcessTrustedWithOptions.
+core-foundation = "0.10"
+# cursor/macos.rs: the CGImage AppKit hands out.
+foreign-types = "0.5"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }

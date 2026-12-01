@@ -69,7 +69,24 @@ pub mod error;
 pub mod pipeline;
 pub mod types;
 pub mod input;
+#[cfg(target_os = "macos")]
+mod input_macos;
+#[cfg(target_os = "macos")]
+pub mod macos_permissions;
 pub mod colorspace;
+
+// The static FFmpeg of the macOS build (VideoToolbox encoders) needs these
+// frameworks; ffmpeg-sys links its libraries without them when FFMPEG_DIR
+// points at a static build, so they are named here for every program that
+// uses this crate.
+#[cfg(target_os = "macos")]
+#[link(name = "VideoToolbox", kind = "framework")]
+#[link(name = "AudioToolbox", kind = "framework")]
+#[link(name = "CoreMedia", kind = "framework")]
+#[link(name = "CoreVideo", kind = "framework")]
+#[link(name = "CoreServices", kind = "framework")]
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {}
 #[cfg(target_os = "windows")]
 pub(crate) mod win_desktop;
 #[cfg(target_os = "windows")]

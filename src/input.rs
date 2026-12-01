@@ -758,6 +758,12 @@ pub struct InputInjector {
     /// The display the viewer watches ([`InputInjector::set_display`]).
     #[cfg(target_os = "windows")]
     display: std::sync::Mutex<Option<String>>,
+    /// Quartz events (input_macos.rs).
+    #[cfg(target_os = "macos")]
+    mac: crate::input_macos::MacInput,
+    /// The display the viewer watches ([`InputInjector::set_display`]).
+    #[cfg(target_os = "macos")]
+    display: std::sync::Mutex<Option<String>>,
 }
 
 /// Where each captured display lies on the Windows desktop (`rcMonitor`,
@@ -881,11 +887,11 @@ impl InputInjector {
     /// started with) rather than to whichever display was captured last:
     /// each viewer of a different monitor points on its own one.
     pub fn set_display(&self, display_id: &str) {
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         if let Ok(mut d) = self.display.lock() {
             *d = Some(display_id.to_string());
         }
-        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
         let _ = display_id;
     }
 
@@ -986,7 +992,12 @@ impl InputInjector {
             log::info!("InputInjector: initialized Windows SendInput backend");
             Some(Self { display: std::sync::Mutex::new(None) })
         }
-        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        #[cfg(target_os = "macos")]
+        {
+            log::info!("InputInjector: Quartz events (macOS)");
+            Some(Self { mac: crate::input_macos::MacInput::new(), display: std::sync::Mutex::new(None) })
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
         {
             log::info!("InputInjector: stub initialized for this platform");
             Some(Self {})
@@ -995,6 +1006,8 @@ impl InputInjector {
 
     /// Moves the mouse pointer relatively by `dx` and `dy`.
     pub fn move_mouse_relative(&self, dx: i32, dy: i32) {
+        #[cfg(target_os = "macos")]
+        return self.mac.move_relative(dx, dy);
         #[cfg(target_os = "linux")]
         match &self.backend {
             Backend::Uinput(u) => {
@@ -1086,6 +1099,11 @@ impl InputInjector {
 
     /// Moves the mouse pointer absolutely to scaled coordinates.
     pub fn move_mouse_absolute(&self, x: i32, y: i32, reference_width: i32, reference_height: i32) {
+        #[cfg(target_os = "macos")]
+        {
+            let display = self.display.lock().ok().and_then(|d| d.clone());
+            return self.mac.move_absolute(display.as_deref(), x, y, (reference_width, reference_height));
+        }
         #[cfg(target_os = "linux")]
         match &self.backend {
             Backend::Uinput(u) => {
@@ -1175,6 +1193,8 @@ impl InputInjector {
 
     /// Injects a mouse button press or release.
     pub fn mouse_button(&self, button: u32, is_press: bool) {
+        #[cfg(target_os = "macos")]
+        return self.mac.button(button, is_press);
         #[cfg(target_os = "linux")]
         match &self.backend {
             Backend::Uinput(u) => {
@@ -1246,6 +1266,8 @@ impl InputInjector {
 
     /// Injects a keyboard key press or release.
     pub fn keyboard_key(&self, vk_code: u16, is_press: bool) {
+        #[cfg(target_os = "macos")]
+        return self.mac.key(vk_code, is_press);
         #[cfg(target_os = "linux")]
         match &self.backend {
             Backend::Uinput(u) => {
@@ -1413,7 +1435,15 @@ impl InputInjector {
             };
             Some(GetKeyState(vk) & 0x1 == 0x1)
         }
-        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        #[cfg(target_os = "macos")]
+        {
+            match lock {
+                LockKey::Caps => Some(self.mac.caps_lock()),
+                // No Num Lock on a Mac.
+                LockKey::Num => None,
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
         {
             let _ = lock;
             None
@@ -1438,6 +1468,8 @@ impl InputInjector {
     /// the keyboard layout where the platform allows it). Used for text from
     /// phone keyboards, which send characters rather than keys.
     pub fn type_text(&self, text: &str) {
+        #[cfg(target_os = "macos")]
+        return self.mac.type_text(text);
         #[cfg(target_os = "linux")]
         match &self.backend {
             Backend::X11(x11) => {
@@ -1489,7 +1521,7 @@ impl InputInjector {
                 send_input_checked(&inputs, std::mem::size_of::<INPUT>() as i32);
             }
         }
-        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
         let _ = text;
     }
 
