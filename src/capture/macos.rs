@@ -172,8 +172,58 @@ fn display_mode(id: u32) -> (u32, u32, f64, bool) {
     (w, h, hz, CGDisplay::main().id == id)
 }
 
+/// Keeps the displays on while a viewer watches (as Chrome does while a video
+/// plays): released on drop.
+struct DisplayAwake(u32);
+
+#[link(name = "IOKit", kind = "framework")]
+extern "C" {
+    fn IOPMAssertionDeclareUserActivity(name: core_foundation::string::CFStringRef, kind: u32, id: *mut u32) -> i32;
+    fn IOPMAssertionCreateWithName(
+        kind: core_foundation::string::CFStringRef,
+        level: u32,
+        name: core_foundation::string::CFStringRef,
+        id: *mut u32,
+    ) -> i32;
+    fn IOPMAssertionRelease(id: u32) -> i32;
+}
+
+/// Wakes sleeping displays, as a key press would (kIOPMUserActiveLocal).
+/// A display that sleeps is not offered by ScreenCaptureKit at all.
+fn wake_displays() {
+    use core_foundation::base::TCFType;
+    let name = core_foundation::string::CFString::new("Lunaris: a viewer connected");
+    let mut id = 0u32;
+    // SAFETY: a CF string and an out parameter; the assertion ends by itself.
+    let status = unsafe { IOPMAssertionDeclareUserActivity(name.as_concrete_TypeRef(), 0, &mut id) };
+    if status != 0 {
+        log::warn!("Cannot wake the displays (IOPMAssertionDeclareUserActivity: {status})");
+    }
+}
+
+impl DisplayAwake {
+    fn hold() -> Option<Self> {
+        use core_foundation::base::TCFType;
+        let kind = core_foundation::string::CFString::new("PreventUserIdleDisplaySleep");
+        let name = core_foundation::string::CFString::new("Lunaris: the screen is shown to a viewer");
+        let mut id = 0u32;
+        // SAFETY: CF strings and an out parameter; released in Drop.
+        let status = unsafe { IOPMAssertionCreateWithName(kind.as_concrete_TypeRef(), 255, name.as_concrete_TypeRef(), &mut id) };
+        (status == 0).then_some(Self(id))
+    }
+}
+
+impl Drop for DisplayAwake {
+    fn drop(&mut self) {
+        // SAFETY: the assertion this value created.
+        unsafe { IOPMAssertionRelease(self.0) };
+    }
+}
+
 pub struct ScreenCaptureKitCapture {
     stream: Option<Retained<SCStream>>,
+    /// The displays kept on while capturing.
+    awake: Option<DisplayAwake>,
     /// Kept alive while the stream delivers to it.
     output: Option<Retained<CaptureOutput>>,
     _queue: Option<DispatchRetained<DispatchQueue>>,
@@ -197,6 +247,7 @@ impl ScreenCaptureKitCapture {
     pub fn new() -> Result<Self, MediaError> {
         Ok(Self {
             stream: None,
+            awake: None,
             output: None,
             _queue: None,
             slot: Arc::new(Slot::new(true)),
@@ -234,8 +285,21 @@ impl ScreenCapture for ScreenCaptureKitCapture {
         if self.stream.is_some() {
             return Err(MediaError::CaptureAlreadyStarted);
         }
-        let content = shareable_content()?;
-        let displays = displays_of(&content);
+        // A viewer is here: the displays are woken and kept on (asleep,
+        // ScreenCaptureKit lists none and the session showed black). They
+        // take a moment to come back.
+        wake_displays();
+        self.awake = DisplayAwake::hold();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let displays = loop {
+            let displays = displays_of(&*shareable_content()?);
+            if !displays.is_empty() || Instant::now() >= deadline {
+                break displays;
+            }
+            log::info!("No display yet (asleep?): waiting for it to wake");
+            std::thread::sleep(Duration::from_millis(250));
+            wake_displays();
+        };
         let main = core_graphics::display::CGDisplay::main().id;
         let display = displays
             .iter()
@@ -380,6 +444,7 @@ impl ScreenCapture for ScreenCaptureKitCapture {
         self.output = None;
         self._queue = None;
         self.last = None;
+        self.awake = None;
         Ok(())
     }
 
