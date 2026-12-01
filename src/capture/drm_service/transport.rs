@@ -66,7 +66,10 @@ fn sockaddr_for(path: &Path) -> io::Result<(libc::sockaddr_un, libc::socklen_t)>
     addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
     let bytes = path.as_os_str().as_bytes();
     if bytes.is_empty() || bytes.len() >= addr.sun_path.len() || bytes.contains(&0) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "bad socket path"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "bad socket path",
+        ));
     }
     for (dst, src) in addr.sun_path.iter_mut().zip(bytes) {
         *dst = *src as libc::c_char;
@@ -77,9 +80,8 @@ fn sockaddr_for(path: &Path) -> io::Result<(libc::sockaddr_un, libc::socklen_t)>
 
 fn new_socket() -> io::Result<OwnedFd> {
     // SAFETY: plain socket(2) call; the result is checked and owned at once.
-    let fd = cvt(unsafe {
-        libc::socket(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0)
-    })?;
+    let fd =
+        cvt(unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0) })?;
     // SAFETY: fd was just returned by socket(2) and is owned by nobody else.
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
@@ -90,7 +92,11 @@ pub fn wait_readable(fd: RawFd, timeout: Option<Duration>) -> io::Result<bool> {
         None => -1,
         Some(t) => t.as_millis().min(i32::MAX as u128) as libc::c_int,
     };
-    let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+    let mut pfd = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
     loop {
         // SAFETY: pfd is a valid pollfd for the duration of the call.
         let ret = unsafe { libc::poll(&mut pfd, 1, ms) };
@@ -127,7 +133,11 @@ impl Conn {
         loop {
             // SAFETY: addr/len describe a valid sockaddr_un.
             let ret = unsafe {
-                libc::connect(fd.as_raw_fd(), &addr as *const _ as *const libc::sockaddr, len)
+                libc::connect(
+                    fd.as_raw_fd(),
+                    &addr as *const _ as *const libc::sockaddr,
+                    len,
+                )
             };
             if ret == 0 {
                 break;
@@ -155,8 +165,12 @@ impl Conn {
         // SAFETY: both descriptors were just created and are owned here only.
         Ok(unsafe {
             (
-                Conn { fd: OwnedFd::from_raw_fd(fds[0]) },
-                Conn { fd: OwnedFd::from_raw_fd(fds[1]) },
+                Conn {
+                    fd: OwnedFd::from_raw_fd(fds[0]),
+                },
+                Conn {
+                    fd: OwnedFd::from_raw_fd(fds[1]),
+                },
             )
         })
     }
@@ -200,7 +214,11 @@ impl Conn {
                 &mut len,
             )
         })?;
-        Ok(PeerCred { pid: cred.pid, uid: cred.uid, gid: cred.gid })
+        Ok(PeerCred {
+            pid: cred.pid,
+            uid: cred.uid,
+            gid: cred.gid,
+        })
     }
 
     /// `SO_PEERPIDFD`, where the kernel has it.
@@ -266,7 +284,10 @@ impl Conn {
 
     /// Send pre-encoded bytes (tests use it to inject malformed packets).
     pub fn send_raw(&self, bytes: &[u8], fds: &[RawFd]) -> Result<(), TransportError> {
-        let mut iov = libc::iovec { iov_base: bytes.as_ptr() as *mut libc::c_void, iov_len: bytes.len() };
+        let mut iov = libc::iovec {
+            iov_base: bytes.as_ptr() as *mut libc::c_void,
+            iov_len: bytes.len(),
+        };
         let fd_bytes = std::mem::size_of_val(fds) as u32;
         // u64 storage keeps the control buffer aligned for cmsghdr.
         let mut cmsg_buf = [0u64; 8];
@@ -310,7 +331,10 @@ impl Conn {
     }
 
     /// Receive one message. `Ok(None)` when `timeout` passed without one.
-    pub fn recv(&self, timeout: Option<Duration>) -> Result<Option<(Message, Vec<OwnedFd>)>, TransportError> {
+    pub fn recv(
+        &self,
+        timeout: Option<Duration>,
+    ) -> Result<Option<(Message, Vec<OwnedFd>)>, TransportError> {
         if timeout.is_some() && !wait_readable(self.raw_fd(), timeout)? {
             return Ok(None);
         }
@@ -323,12 +347,16 @@ impl Conn {
     pub fn recv_raw(&self) -> Result<(Vec<u8>, Vec<OwnedFd>), TransportError> {
         // One byte more than the largest valid packet, to see oversized ones.
         let mut buf = vec![0u8; MAX_MESSAGE + 1];
-        let mut iov = libc::iovec { iov_base: buf.as_mut_ptr() as *mut libc::c_void, iov_len: buf.len() };
+        let mut iov = libc::iovec {
+            iov_base: buf.as_mut_ptr() as *mut libc::c_void,
+            iov_len: buf.len(),
+        };
         // Room for MAX_PLANES descriptors; more makes the kernel set
         // MSG_CTRUNC (and close the ones that did not fit).
         let mut cmsg_buf = [0u64; 8];
         // SAFETY: CMSG_SPACE is a pure size computation.
-        let space = unsafe { libc::CMSG_SPACE((MAX_PLANES * std::mem::size_of::<RawFd>()) as u32) } as usize;
+        let space = unsafe { libc::CMSG_SPACE((MAX_PLANES * std::mem::size_of::<RawFd>()) as u32) }
+            as usize;
         assert!(space <= std::mem::size_of_val(&cmsg_buf));
         // SAFETY: msghdr is plain old data; fields are set below.
         let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
@@ -416,7 +444,13 @@ impl Listener {
         // SAFETY: umask(2) only changes this process's file mode mask.
         let old = unsafe { libc::umask(0o177) };
         // SAFETY: addr/len describe a valid sockaddr_un.
-        let ret = unsafe { libc::bind(fd.as_raw_fd(), &addr as *const _ as *const libc::sockaddr, len) };
+        let ret = unsafe {
+            libc::bind(
+                fd.as_raw_fd(),
+                &addr as *const _ as *const libc::sockaddr,
+                len,
+            )
+        };
         // SAFETY: restores the previous mask.
         unsafe { libc::umask(old) };
         drop(umask_guard);
@@ -425,7 +459,10 @@ impl Listener {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
         // SAFETY: listen(2) on our bound socket.
         cvt(unsafe { libc::listen(fd.as_raw_fd(), 16) })?;
-        Ok(Listener { fd, path: path.to_path_buf() })
+        Ok(Listener {
+            fd,
+            path: path.to_path_buf(),
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -444,11 +481,18 @@ impl Listener {
         loop {
             // SAFETY: accept4(2) without an address buffer.
             let ret = unsafe {
-                libc::accept4(self.raw_fd(), std::ptr::null_mut(), std::ptr::null_mut(), libc::SOCK_CLOEXEC)
+                libc::accept4(
+                    self.raw_fd(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    libc::SOCK_CLOEXEC,
+                )
             };
             if ret >= 0 {
                 // SAFETY: a fresh descriptor from accept4(2).
-                return Ok(Some(Conn { fd: unsafe { OwnedFd::from_raw_fd(ret) } }));
+                return Ok(Some(Conn {
+                    fd: unsafe { OwnedFd::from_raw_fd(ret) },
+                }));
             }
             let e = io::Error::last_os_error();
             match e.raw_os_error() {
@@ -468,7 +512,9 @@ impl Drop for Listener {
 
 /// Number of open descriptors of this process (leak checks).
 pub fn open_fd_count() -> usize {
-    std::fs::read_dir("/proc/self/fd").map(|d| d.count()).unwrap_or(0)
+    std::fs::read_dir("/proc/self/fd")
+        .map(|d| d.count())
+        .unwrap_or(0)
 }
 
 /// Number of open descriptors whose target contains `needle` (e.g. a memfd
@@ -497,7 +543,10 @@ mod tests {
         // SAFETY: fresh descriptor.
         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
         // SAFETY: ftruncate on our memfd.
-        assert_eq!(unsafe { libc::ftruncate(fd.as_raw_fd(), len as libc::off_t) }, 0);
+        assert_eq!(
+            unsafe { libc::ftruncate(fd.as_raw_fd(), len as libc::off_t) },
+            0
+        );
         fd
     }
 
@@ -515,7 +564,13 @@ mod tests {
             crop_y: 0,
             crop_w: 4,
             crop_h: 4,
-            planes: (0..planes).map(|i| WirePlane { fd_index: i, offset: 0, stride: 16 }).collect(),
+            planes: (0..planes)
+                .map(|i| WirePlane {
+                    fd_index: i,
+                    offset: 0,
+                    stride: 16,
+                })
+                .collect(),
         })
     }
 
@@ -528,7 +583,8 @@ mod tests {
             // Mark the memfd so the receiver can tell it got the right file.
             // SAFETY: write to our memfd.
             unsafe { libc::pwrite(m1.as_raw_fd(), b"LUNA".as_ptr() as *const _, 4, 0) };
-            a.send(&frame_msg(2), &[m1.as_raw_fd(), m2.as_raw_fd()]).unwrap();
+            a.send(&frame_msg(2), &[m1.as_raw_fd(), m2.as_raw_fd()])
+                .unwrap();
             drop((m1, m2));
             let (msg, fds) = b.recv(Some(Duration::from_secs(1))).unwrap().unwrap();
             assert!(matches!(msg, Message::Frame(_)));
@@ -555,9 +611,14 @@ mod tests {
         a.send_raw(&bytes, &[m.as_raw_fd()]).unwrap();
         drop(m);
         let err = b.recv(Some(Duration::from_secs(1))).unwrap_err();
-        assert!(matches!(err, TransportError::Protocol(ProtoError::FdCount { .. })));
+        assert!(matches!(
+            err,
+            TransportError::Protocol(ProtoError::FdCount { .. })
+        ));
         // Too many descriptors: the kernel truncates the control data.
-        let many: Vec<OwnedFd> = (0..6).map(|i| memfd(&format!("tp-stray-{}", i), 16)).collect();
+        let many: Vec<OwnedFd> = (0..6)
+            .map(|i| memfd(&format!("tp-stray-{}", i), 16))
+            .collect();
         let raw: Vec<RawFd> = many.iter().map(|f| f.as_raw_fd()).collect();
         a.send_raw(&bytes, &raw).unwrap();
         drop(many);
@@ -578,7 +639,10 @@ mod tests {
         let (a, b) = Conn::pair().unwrap();
         assert!(b.recv(Some(Duration::from_millis(20))).unwrap().is_none());
         drop(a);
-        assert!(matches!(b.recv(Some(Duration::from_millis(200))), Err(TransportError::Closed)));
+        assert!(matches!(
+            b.recv(Some(Duration::from_millis(200))),
+            Err(TransportError::Closed)
+        ));
     }
 
     #[test]
@@ -598,7 +662,10 @@ mod tests {
         };
         let big = vec![0u8; MAX_MESSAGE + 100];
         if a.send_raw(&big, &[]).is_ok() {
-            assert!(matches!(b.recv(Some(Duration::from_secs(1))), Err(TransportError::Truncated)));
+            assert!(matches!(
+                b.recv(Some(Duration::from_secs(1))),
+                Err(TransportError::Truncated)
+            ));
         }
     }
 
@@ -609,7 +676,10 @@ mod tests {
         let path = dir.join("t.sock");
         let l = Listener::bind(&path, 0o666).unwrap();
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o666);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o666
+        );
         let c = Conn::connect(&path).unwrap();
         let s = l.accept(Some(Duration::from_secs(1))).unwrap().unwrap();
         let cred = s.peer_cred().unwrap();
@@ -617,7 +687,10 @@ mod tests {
         // SAFETY: getuid has no preconditions.
         assert_eq!(cred.uid, unsafe { libc::getuid() });
         c.send(&Message::Stop, &[]).unwrap();
-        assert!(matches!(s.recv(Some(Duration::from_secs(1))).unwrap(), Some((Message::Stop, _))));
+        assert!(matches!(
+            s.recv(Some(Duration::from_secs(1))).unwrap(),
+            Some((Message::Stop, _))
+        ));
         // Rebinding replaces the stale socket; a regular file is never removed.
         drop(l);
         assert!(!path.exists());

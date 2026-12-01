@@ -20,7 +20,10 @@ pub struct DmaBufAuxPlanes {
 
 impl DmaBufAuxPlanes {
     /// No further planes.
-    pub const NONE: DmaBufAuxPlanes = DmaBufAuxPlanes { count: 0, planes: [(0, 0); 3] };
+    pub const NONE: DmaBufAuxPlanes = DmaBufAuxPlanes {
+        count: 0,
+        planes: [(0, 0); 3],
+    };
 
     /// Build from (offset, pitch) pairs; `None` if there are more than 3.
     pub fn from_slice(planes: &[(u32, u32)]) -> Option<Self> {
@@ -163,7 +166,9 @@ impl Drop for GpuBuffer {
     fn drop(&mut self) {
         #[cfg(target_os = "macos")]
         if let GpuBuffer::CVPixelBuffer { pixel_buffer } = self {
-            if let Some(pb) = std::ptr::NonNull::new(*pixel_buffer as *mut objc2_core_video::CVPixelBuffer) {
+            if let Some(pb) =
+                std::ptr::NonNull::new(*pixel_buffer as *mut objc2_core_video::CVPixelBuffer)
+            {
                 // SAFETY: the variant owns one retain of the buffer.
                 drop(unsafe { objc2_core_foundation::CFRetained::from_raw(pb) });
             }

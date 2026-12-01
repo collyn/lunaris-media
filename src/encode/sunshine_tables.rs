@@ -462,9 +462,11 @@ pub struct SessionParams {
 pub fn compute(c: Computed, cfg: &SessionParams) -> Option<ConfigDefault> {
     match c {
         // video.cpp:1003-1005 / 1028-1030 / 1068-1070
-        Computed::AmdLogToDbg => Some(ConfigDefault::Int(
-            if SUNSHINE_DEFAULT_MIN_LOG_LEVEL < 2 { 1 } else { 0 },
-        )),
+        Computed::AmdLogToDbg => Some(ConfigDefault::Int(if SUNSHINE_DEFAULT_MIN_LOG_LEVEL < 2 {
+            1
+        } else {
+            0
+        })),
         // video.cpp:1040-1050 (C++ `int` arithmetic; done in i64 here, which only
         // differs where the C++ would overflow `int`, i.e. undefined behaviour)
         Computed::AmdHevcLevel => {
@@ -480,7 +482,11 @@ pub fn compute(c: Computed, cfg: &SessionParams) -> Option<ConfigDefault> {
             Some(ConfigDefault::Str("auto"))
         }
         // video.cpp:939-941
-        Computed::QsvHevcLowPower => Some(ConfigDefault::Int(if DEFAULT_QSV_SLOW_HEVC { 0 } else { 1 })),
+        Computed::QsvHevcLowPower => Some(ConfigDefault::Int(if DEFAULT_QSV_SLOW_HEVC {
+            0
+        } else {
+            1
+        })),
     }
 }
 
@@ -611,148 +617,148 @@ const NO_OPTIONS: &[EncoderOption] = &[];
 /// excludes Windows, so they apply to no platform and are not represented;
 /// only the `#else` (CUDA) values are.
 pub static NVENC: EncoderDef = EncoderDef {
-    name: "nvenc", // 763
+    name: "nvenc",                                    // 763
     platforms: &[Platform::Linux, Platform::FreeBsd], // 761-762, 863
-    base_dev_type: HwDeviceType::Cuda, // 770
-    derived_dev_type: HwDeviceType::None, // 771
-    dev_pix_fmt: PixFmt::Cuda, // 772
-    pix_fmt_8bit: PixFmt::Nv12, // 774
-    pix_fmt_10bit: PixFmt::P010, // 775
-    pix_fmt_yuv444_8bit: PixFmt::Yuv444p, // 776
-    pix_fmt_yuv444_10bit: PixFmt::Yuv444p16, // 777
-    init_hw_input: HwInputInit::Cuda, // 781
+    base_dev_type: HwDeviceType::Cuda,                // 770
+    derived_dev_type: HwDeviceType::None,             // 771
+    dev_pix_fmt: PixFmt::Cuda,                        // 772
+    pix_fmt_8bit: PixFmt::Nv12,                       // 774
+    pix_fmt_10bit: PixFmt::P010,                      // 775
+    pix_fmt_yuv444_8bit: PixFmt::Yuv444p,             // 776
+    pix_fmt_yuv444_10bit: PixFmt::Yuv444p16,          // 777
+    init_hw_input: HwInputInit::Cuda,                 // 781
     // 784-805
     av1: CodecFormat {
         common: &[
-            int_opt("delay", 0), // 787
-            int_opt("forced-idr", 1), // 788
-            int_opt("zerolatency", 1), // 789
-            int_opt("surfaces", 1), // 790
-            int_opt("cbr_padding", 0), // 791 (`false`)
-            cfg_opt("preset", ConfigKey::NvLegacyPreset), // 792
+            int_opt("delay", 0),                                   // 787
+            int_opt("forced-idr", 1),                              // 788
+            int_opt("zerolatency", 1),                             // 789
+            int_opt("surfaces", 1),                                // 790
+            int_opt("cbr_padding", 0),                             // 791 (`false`)
+            cfg_opt("preset", ConfigKey::NvLegacyPreset),          // 792
             int_opt("tune", NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY), // 793
-            int_opt("rc", NV_ENC_PARAMS_RC_CBR), // 794
-            cfg_opt("multipass", ConfigKey::NvLegacyMultipass), // 795
-            cfg_opt("spatial-aq", ConfigKey::NvLegacySpatialAq), // 796
+            int_opt("rc", NV_ENC_PARAMS_RC_CBR),                   // 794
+            cfg_opt("multipass", ConfigKey::NvLegacyMultipass),    // 795
+            cfg_opt("spatial-aq", ConfigKey::NvLegacySpatialAq),   // 796
         ],
-        sdr: NO_OPTIONS, // 798
-        hdr: NO_OPTIONS, // 799
-        sdr444: NO_OPTIONS, // 800
-        hdr444: NO_OPTIONS, // 801
+        sdr: NO_OPTIONS,      // 798
+        hdr: NO_OPTIONS,      // 799
+        sdr444: NO_OPTIONS,   // 800
+        hdr444: NO_OPTIONS,   // 801
         fallback: NO_OPTIONS, // 802
-        name: "av1_nvenc", // 803
+        name: "av1_nvenc",    // 803
     },
     // 806-835
     hevc: CodecFormat {
         common: &[
-            int_opt("delay", 0), // 809
-            int_opt("forced-idr", 1), // 810
-            int_opt("zerolatency", 1), // 811
-            int_opt("surfaces", 1), // 812
-            int_opt("cbr_padding", 0), // 813 (`false`)
-            cfg_opt("preset", ConfigKey::NvLegacyPreset), // 814
+            int_opt("delay", 0),                                   // 809
+            int_opt("forced-idr", 1),                              // 810
+            int_opt("zerolatency", 1),                             // 811
+            int_opt("surfaces", 1),                                // 812
+            int_opt("cbr_padding", 0),                             // 813 (`false`)
+            cfg_opt("preset", ConfigKey::NvLegacyPreset),          // 814
             int_opt("tune", NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY), // 815
-            int_opt("rc", NV_ENC_PARAMS_RC_CBR), // 816
-            cfg_opt("multipass", ConfigKey::NvLegacyMultipass), // 817
-            cfg_opt("spatial-aq", ConfigKey::NvLegacySpatialAq), // 818
+            int_opt("rc", NV_ENC_PARAMS_RC_CBR),                   // 816
+            cfg_opt("multipass", ConfigKey::NvLegacyMultipass),    // 817
+            cfg_opt("spatial-aq", ConfigKey::NvLegacySpatialAq),   // 818
         ],
         sdr: &[int_opt("profile", NV_PROFILE_HEVC_MAIN)], // 822
         hdr: &[int_opt("profile", NV_PROFILE_HEVC_MAIN_10)], // 826
         // 828-829: libavcodec uses the rext profile for YUV444 by itself
-        sdr444: NO_OPTIONS, // 830
-        hdr444: NO_OPTIONS, // 831
+        sdr444: NO_OPTIONS,   // 830
+        hdr444: NO_OPTIONS,   // 831
         fallback: NO_OPTIONS, // 832
-        name: "hevc_nvenc", // 833
+        name: "hevc_nvenc",   // 833
     },
     // 836-860
     h264: CodecFormat {
         common: &[
-            int_opt("delay", 0), // 838
-            int_opt("forced-idr", 1), // 839
-            int_opt("zerolatency", 1), // 840
-            int_opt("surfaces", 1), // 841
-            int_opt("cbr_padding", 0), // 842 (`false`)
-            cfg_opt("preset", ConfigKey::NvLegacyPreset), // 843
+            int_opt("delay", 0),                                   // 838
+            int_opt("forced-idr", 1),                              // 839
+            int_opt("zerolatency", 1),                             // 840
+            int_opt("surfaces", 1),                                // 841
+            int_opt("cbr_padding", 0),                             // 842 (`false`)
+            cfg_opt("preset", ConfigKey::NvLegacyPreset),          // 843
             int_opt("tune", NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY), // 844
-            int_opt("rc", NV_ENC_PARAMS_RC_CBR), // 845
-            cfg_opt("coder", ConfigKey::NvLegacyH264Coder), // 846
-            cfg_opt("multipass", ConfigKey::NvLegacyMultipass), // 847
-            cfg_opt("spatial-aq", ConfigKey::NvLegacySpatialAq), // 848
+            int_opt("rc", NV_ENC_PARAMS_RC_CBR),                   // 845
+            cfg_opt("coder", ConfigKey::NvLegacyH264Coder),        // 846
+            cfg_opt("multipass", ConfigKey::NvLegacyMultipass),    // 847
+            cfg_opt("spatial-aq", ConfigKey::NvLegacySpatialAq),   // 848
         ],
         sdr: &[int_opt("profile", NV_PROFILE_H264_HIGH)], // 852
-        hdr: NO_OPTIONS, // 854
-        sdr444: NO_OPTIONS, // 855
-        hdr444: NO_OPTIONS, // 856
-        fallback: NO_OPTIONS, // 857
-        name: "h264_nvenc", // 858
+        hdr: NO_OPTIONS,                                  // 854
+        sdr444: NO_OPTIONS,                               // 855
+        hdr444: NO_OPTIONS,                               // 856
+        fallback: NO_OPTIONS,                             // 857
+        name: "h264_nvenc",                               // 858
     },
     flags: flag::PARALLEL_ENCODING | flag::YUV444_SUPPORT, // 861
 };
 
 /// `quicksync`: `video.cpp:865-978` (`#ifdef _WIN32`).
 pub static QUICKSYNC: EncoderDef = EncoderDef {
-    name: "quicksync", // 870
-    platforms: &[Platform::Windows], // 865, 1156
+    name: "quicksync",                    // 870
+    platforms: &[Platform::Windows],      // 865, 1156
     base_dev_type: HwDeviceType::D3d11va, // 872
-    derived_dev_type: HwDeviceType::Qsv, // 873
-    dev_pix_fmt: PixFmt::Qsv, // 874
-    pix_fmt_8bit: PixFmt::Nv12, // 875
-    pix_fmt_10bit: PixFmt::P010, // 876
-    pix_fmt_yuv444_8bit: PixFmt::Vuyx, // 877
-    pix_fmt_yuv444_10bit: PixFmt::Xv30, // 878
-    init_hw_input: HwInputInit::Dxgi, // 879
+    derived_dev_type: HwDeviceType::Qsv,  // 873
+    dev_pix_fmt: PixFmt::Qsv,             // 874
+    pix_fmt_8bit: PixFmt::Nv12,           // 875
+    pix_fmt_10bit: PixFmt::P010,          // 876
+    pix_fmt_yuv444_8bit: PixFmt::Vuyx,    // 877
+    pix_fmt_yuv444_10bit: PixFmt::Xv30,   // 878
+    init_hw_input: HwInputInit::Dxgi,     // 879
     // 881-909
     av1: CodecFormat {
         common: &[
             cfg_opt("preset", ConfigKey::QsvPreset), // 884
-            int_opt("forced_idr", 1), // 885
-            int_opt("async_depth", 1), // 886
-            int_opt("low_delay_brc", 1), // 887
-            int_opt("low_power", 1), // 888
+            int_opt("forced_idr", 1),                // 885
+            int_opt("async_depth", 1),               // 886
+            int_opt("low_delay_brc", 1),             // 887
+            int_opt("low_power", 1),                 // 888
         ],
         sdr: &[int_opt("profile", QSV_PROFILE_AV1_MAIN)], // 892
         hdr: &[int_opt("profile", QSV_PROFILE_AV1_MAIN)], // 896
         sdr444: &[int_opt("profile", QSV_PROFILE_AV1_HIGH)], // 900
         hdr444: &[int_opt("profile", QSV_PROFILE_AV1_HIGH)], // 904
-        fallback: NO_OPTIONS, // 906
-        name: "av1_qsv", // 907
+        fallback: NO_OPTIONS,                             // 906
+        name: "av1_qsv",                                  // 907
     },
     // 910-945
     hevc: CodecFormat {
         common: &[
             cfg_opt("preset", ConfigKey::QsvPreset), // 913
-            int_opt("forced_idr", 1), // 914
-            int_opt("async_depth", 1), // 915
-            int_opt("low_delay_brc", 1), // 916
-            int_opt("low_power", 1), // 917
-            int_opt("recovery_point_sei", 0), // 918
-            int_opt("pic_timing_sei", 0), // 919
+            int_opt("forced_idr", 1),                // 914
+            int_opt("async_depth", 1),               // 915
+            int_opt("low_delay_brc", 1),             // 916
+            int_opt("low_power", 1),                 // 917
+            int_opt("recovery_point_sei", 0),        // 918
+            int_opt("pic_timing_sei", 0),            // 919
         ],
         sdr: &[int_opt("profile", QSV_PROFILE_HEVC_MAIN)], // 923
         hdr: &[int_opt("profile", QSV_PROFILE_HEVC_MAIN_10)], // 927
         sdr444: &[int_opt("profile", QSV_PROFILE_HEVC_REXT)], // 931
         hdr444: &[int_opt("profile", QSV_PROFILE_HEVC_REXT)], // 935
         fallback: &[computed_opt("low_power", Computed::QsvHevcLowPower)], // 939-941
-        name: "hevc_qsv", // 943
+        name: "hevc_qsv",                                  // 943
     },
     // 946-976
     h264: CodecFormat {
         common: &[
             cfg_opt("preset", ConfigKey::QsvPreset), // 949
-            cfg_opt("cavlc", ConfigKey::QsvCavlc), // 950
-            int_opt("forced_idr", 1), // 951
-            int_opt("async_depth", 1), // 952
-            int_opt("low_delay_brc", 1), // 953
-            int_opt("low_power", 1), // 954
-            int_opt("recovery_point_sei", 0), // 955
-            int_opt("vcm", 1), // 956
-            int_opt("pic_timing_sei", 0), // 957
-            int_opt("max_dec_frame_buffering", 1), // 958
+            cfg_opt("cavlc", ConfigKey::QsvCavlc),   // 950
+            int_opt("forced_idr", 1),                // 951
+            int_opt("async_depth", 1),               // 952
+            int_opt("low_delay_brc", 1),             // 953
+            int_opt("low_power", 1),                 // 954
+            int_opt("recovery_point_sei", 0),        // 955
+            int_opt("vcm", 1),                       // 956
+            int_opt("pic_timing_sei", 0),            // 957
+            int_opt("max_dec_frame_buffering", 1),   // 958
         ],
         sdr: &[int_opt("profile", QSV_PROFILE_H264_HIGH)], // 962
-        hdr: NO_OPTIONS, // 964
+        hdr: NO_OPTIONS,                                   // 964
         sdr444: &[int_opt("profile", QSV_PROFILE_H264_HIGH_444P)], // 967
-        hdr444: NO_OPTIONS, // 969
+        hdr444: NO_OPTIONS,                                // 969
         // 972: some old/low-end Intel GPUs don't support low power encoding
         fallback: &[int_opt("low_power", 0)],
         name: "h264_qsv", // 974
@@ -766,85 +772,85 @@ pub static QUICKSYNC: EncoderDef = EncoderDef {
 
 /// `amdvce`: `video.cpp:980-1092` (`#ifdef _WIN32`).
 pub static AMDVCE: EncoderDef = EncoderDef {
-    name: "amdvce", // 984
-    platforms: &[Platform::Windows], // 865, 1156
+    name: "amdvce",                       // 984
+    platforms: &[Platform::Windows],      // 865, 1156
     base_dev_type: HwDeviceType::D3d11va, // 986
     derived_dev_type: HwDeviceType::None, // 987
-    dev_pix_fmt: PixFmt::D3d11, // 988
-    pix_fmt_8bit: PixFmt::Nv12, // 989
-    pix_fmt_10bit: PixFmt::P010, // 990
-    pix_fmt_yuv444_8bit: PixFmt::None, // 991
-    pix_fmt_yuv444_10bit: PixFmt::None, // 992
-    init_hw_input: HwInputInit::Dxgi, // 993
+    dev_pix_fmt: PixFmt::D3d11,           // 988
+    pix_fmt_8bit: PixFmt::Nv12,           // 989
+    pix_fmt_10bit: PixFmt::P010,          // 990
+    pix_fmt_yuv444_8bit: PixFmt::None,    // 991
+    pix_fmt_yuv444_10bit: PixFmt::None,   // 992
+    init_hw_input: HwInputInit::Dxgi,     // 993
     // 995-1019
     av1: CodecFormat {
         common: &[
-            int_opt("filler_data", 0), // 998 (`false`)
-            int_opt("forced_idr", 1), // 999
-            str_opt("latency", "lowest_latency"), // 1000
-            int_opt("async_depth", 1), // 1001
-            int_opt("skip_frame", 0), // 1002
+            int_opt("filler_data", 0),                         // 998 (`false`)
+            int_opt("forced_idr", 1),                          // 999
+            str_opt("latency", "lowest_latency"),              // 1000
+            int_opt("async_depth", 1),                         // 1001
+            int_opt("skip_frame", 0),                          // 1002
             computed_opt("log_to_dbg", Computed::AmdLogToDbg), // 1003-1005
-            cfg_opt("preencode", ConfigKey::AmdPreanalysis), // 1006
-            cfg_opt("quality", ConfigKey::AmdQualityAv1), // 1007
-            cfg_opt("rc", ConfigKey::AmdRcAv1), // 1008
-            cfg_opt("usage", ConfigKey::AmdUsageAv1), // 1009
-            cfg_opt("enforce_hrd", ConfigKey::AmdEnforceHrd), // 1010
+            cfg_opt("preencode", ConfigKey::AmdPreanalysis),   // 1006
+            cfg_opt("quality", ConfigKey::AmdQualityAv1),      // 1007
+            cfg_opt("rc", ConfigKey::AmdRcAv1),                // 1008
+            cfg_opt("usage", ConfigKey::AmdUsageAv1),          // 1009
+            cfg_opt("enforce_hrd", ConfigKey::AmdEnforceHrd),  // 1010
         ],
-        sdr: NO_OPTIONS, // 1012
-        hdr: NO_OPTIONS, // 1013
-        sdr444: NO_OPTIONS, // 1014
-        hdr444: NO_OPTIONS, // 1015
+        sdr: NO_OPTIONS,      // 1012
+        hdr: NO_OPTIONS,      // 1013
+        sdr444: NO_OPTIONS,   // 1014
+        hdr444: NO_OPTIONS,   // 1015
         fallback: NO_OPTIONS, // 1016
-        name: "av1_amf", // 1017
+        name: "av1_amf",      // 1017
     },
     // 1020-1059
     hevc: CodecFormat {
         common: &[
-            int_opt("filler_data", 0), // 1023 (`false`)
-            int_opt("forced_idr", 1), // 1024
-            int_opt("latency", 1), // 1025
-            int_opt("async_depth", 1), // 1026
-            int_opt("skip_frame", 0), // 1027
+            int_opt("filler_data", 0),                         // 1023 (`false`)
+            int_opt("forced_idr", 1),                          // 1024
+            int_opt("latency", 1),                             // 1025
+            int_opt("async_depth", 1),                         // 1026
+            int_opt("skip_frame", 0),                          // 1027
             computed_opt("log_to_dbg", Computed::AmdLogToDbg), // 1028-1030
-            int_opt("gops_per_idr", 1), // 1031
-            str_opt("header_insertion_mode", "idr"), // 1032
-            cfg_opt("preencode", ConfigKey::AmdPreanalysis), // 1033
-            cfg_opt("quality", ConfigKey::AmdQualityHevc), // 1034
-            cfg_opt("rc", ConfigKey::AmdRcHevc), // 1035
-            cfg_opt("usage", ConfigKey::AmdUsageHevc), // 1036
-            cfg_opt("vbaq", ConfigKey::AmdVbaq), // 1037
-            cfg_opt("enforce_hrd", ConfigKey::AmdEnforceHrd), // 1038
-            cfg_opt("max_au_size", ConfigKey::AmdMaxAuSize), // 1039
-            computed_opt("level", Computed::AmdHevcLevel), // 1040-1050
+            int_opt("gops_per_idr", 1),                        // 1031
+            str_opt("header_insertion_mode", "idr"),           // 1032
+            cfg_opt("preencode", ConfigKey::AmdPreanalysis),   // 1033
+            cfg_opt("quality", ConfigKey::AmdQualityHevc),     // 1034
+            cfg_opt("rc", ConfigKey::AmdRcHevc),               // 1035
+            cfg_opt("usage", ConfigKey::AmdUsageHevc),         // 1036
+            cfg_opt("vbaq", ConfigKey::AmdVbaq),               // 1037
+            cfg_opt("enforce_hrd", ConfigKey::AmdEnforceHrd),  // 1038
+            cfg_opt("max_au_size", ConfigKey::AmdMaxAuSize),   // 1039
+            computed_opt("level", Computed::AmdHevcLevel),     // 1040-1050
         ],
-        sdr: NO_OPTIONS, // 1052
-        hdr: NO_OPTIONS, // 1053
-        sdr444: NO_OPTIONS, // 1054
-        hdr444: NO_OPTIONS, // 1055
+        sdr: NO_OPTIONS,      // 1052
+        hdr: NO_OPTIONS,      // 1053
+        sdr444: NO_OPTIONS,   // 1054
+        hdr444: NO_OPTIONS,   // 1055
         fallback: NO_OPTIONS, // 1056
-        name: "hevc_amf", // 1057
+        name: "hevc_amf",     // 1057
     },
     // 1060-1090
     h264: CodecFormat {
         common: &[
-            int_opt("filler_data", 0), // 1063 (`false`)
-            int_opt("forced_idr", 1), // 1064
-            int_opt("latency", 1), // 1065
-            int_opt("async_depth", 1), // 1066
-            int_opt("frame_skipping", 0), // 1067
+            int_opt("filler_data", 0),                         // 1063 (`false`)
+            int_opt("forced_idr", 1),                          // 1064
+            int_opt("latency", 1),                             // 1065
+            int_opt("async_depth", 1),                         // 1066
+            int_opt("frame_skipping", 0),                      // 1067
             computed_opt("log_to_dbg", Computed::AmdLogToDbg), // 1068-1070
-            cfg_opt("preencode", ConfigKey::AmdPreanalysis), // 1071
-            cfg_opt("quality", ConfigKey::AmdQualityH264), // 1072
-            cfg_opt("rc", ConfigKey::AmdRcH264), // 1073
-            cfg_opt("usage", ConfigKey::AmdUsageH264), // 1074
-            cfg_opt("vbaq", ConfigKey::AmdVbaq), // 1075
-            cfg_opt("coder", ConfigKey::AmdCoder), // 1076
-            cfg_opt("enforce_hrd", ConfigKey::AmdEnforceHrd), // 1077
-            cfg_opt("max_au_size", ConfigKey::AmdMaxAuSize), // 1078
+            cfg_opt("preencode", ConfigKey::AmdPreanalysis),   // 1071
+            cfg_opt("quality", ConfigKey::AmdQualityH264),     // 1072
+            cfg_opt("rc", ConfigKey::AmdRcH264),               // 1073
+            cfg_opt("usage", ConfigKey::AmdUsageH264),         // 1074
+            cfg_opt("vbaq", ConfigKey::AmdVbaq),               // 1075
+            cfg_opt("coder", ConfigKey::AmdCoder),             // 1076
+            cfg_opt("enforce_hrd", ConfigKey::AmdEnforceHrd),  // 1077
+            cfg_opt("max_au_size", ConfigKey::AmdMaxAuSize),   // 1078
         ],
-        sdr: NO_OPTIONS, // 1080
-        hdr: NO_OPTIONS, // 1081
+        sdr: NO_OPTIONS,    // 1080
+        hdr: NO_OPTIONS,    // 1081
         sdr444: NO_OPTIONS, // 1082
         hdr444: NO_OPTIONS, // 1083
         // 1086: AMF_VIDEO_ENCODER_USAGE_LOW_LATENCY; workaround for
@@ -857,57 +863,57 @@ pub static AMDVCE: EncoderDef = EncoderDef {
 
 /// `mediafoundation`: `video.cpp:1094-1155` (`#ifdef _WIN32`).
 pub static MEDIAFOUNDATION: EncoderDef = EncoderDef {
-    name: "mediafoundation", // 1098
-    platforms: &[Platform::Windows], // 865, 1156
+    name: "mediafoundation",              // 1098
+    platforms: &[Platform::Windows],      // 865, 1156
     base_dev_type: HwDeviceType::D3d11va, // 1100
     derived_dev_type: HwDeviceType::None, // 1101
-    dev_pix_fmt: PixFmt::D3d11, // 1102
-    pix_fmt_8bit: PixFmt::Nv12, // 1103 (SDR 4:2:0 8-bit, only format Qualcomm supports)
-    pix_fmt_10bit: PixFmt::None, // 1104 (no HDR)
-    pix_fmt_yuv444_8bit: PixFmt::None, // 1105 (no YUV444 SDR)
-    pix_fmt_yuv444_10bit: PixFmt::None, // 1106 (no YUV444 HDR)
-    init_hw_input: HwInputInit::Dxgi, // 1107
+    dev_pix_fmt: PixFmt::D3d11,           // 1102
+    pix_fmt_8bit: PixFmt::Nv12,           // 1103 (SDR 4:2:0 8-bit, only format Qualcomm supports)
+    pix_fmt_10bit: PixFmt::None,          // 1104 (no HDR)
+    pix_fmt_yuv444_8bit: PixFmt::None,    // 1105 (no YUV444 SDR)
+    pix_fmt_yuv444_10bit: PixFmt::None,   // 1106 (no YUV444 HDR)
+    init_hw_input: HwInputInit::Dxgi,     // 1107
     // 1109-1123 (Qualcomm MF encoder)
     av1: CodecFormat {
         common: &[
-            int_opt("hw_encoding", 1), // 1112
-            str_opt("rate_control", "cbr"), // 1113
+            int_opt("hw_encoding", 1),               // 1112
+            str_opt("rate_control", "cbr"),          // 1113
             str_opt("scenario", "display_remoting"), // 1114
         ],
-        sdr: NO_OPTIONS, // 1116
-        hdr: NO_OPTIONS, // 1117
-        sdr444: NO_OPTIONS, // 1118
-        hdr444: NO_OPTIONS, // 1119
+        sdr: NO_OPTIONS,      // 1116
+        hdr: NO_OPTIONS,      // 1117
+        sdr444: NO_OPTIONS,   // 1118
+        hdr444: NO_OPTIONS,   // 1119
         fallback: NO_OPTIONS, // 1120
-        name: "av1_mf", // 1121
+        name: "av1_mf",       // 1121
     },
     // 1124-1138
     hevc: CodecFormat {
         common: &[
-            int_opt("hw_encoding", 1), // 1127
-            str_opt("rate_control", "cbr"), // 1128
+            int_opt("hw_encoding", 1),               // 1127
+            str_opt("rate_control", "cbr"),          // 1128
             str_opt("scenario", "display_remoting"), // 1129
         ],
-        sdr: NO_OPTIONS, // 1131
-        hdr: NO_OPTIONS, // 1132
-        sdr444: NO_OPTIONS, // 1133
-        hdr444: NO_OPTIONS, // 1134
+        sdr: NO_OPTIONS,      // 1131
+        hdr: NO_OPTIONS,      // 1132
+        sdr444: NO_OPTIONS,   // 1133
+        hdr444: NO_OPTIONS,   // 1134
         fallback: NO_OPTIONS, // 1135
-        name: "hevc_mf", // 1136
+        name: "hevc_mf",      // 1136
     },
     // 1139-1153
     h264: CodecFormat {
         common: &[
-            int_opt("hw_encoding", 1), // 1142
-            str_opt("rate_control", "cbr"), // 1143
+            int_opt("hw_encoding", 1),               // 1142
+            str_opt("rate_control", "cbr"),          // 1143
             str_opt("scenario", "display_remoting"), // 1144
         ],
-        sdr: NO_OPTIONS, // 1146
-        hdr: NO_OPTIONS, // 1147
-        sdr444: NO_OPTIONS, // 1148
-        hdr444: NO_OPTIONS, // 1149
+        sdr: NO_OPTIONS,      // 1146
+        hdr: NO_OPTIONS,      // 1147
+        sdr444: NO_OPTIONS,   // 1148
+        hdr444: NO_OPTIONS,   // 1149
         fallback: NO_OPTIONS, // 1150
-        name: "h264_mf", // 1151
+        name: "h264_mf",      // 1151
     },
     // 1154: MF encoder doesn't support on-demand IDR frames
     flags: flag::PARALLEL_ENCODING | flag::FIXED_GOP_SIZE,
@@ -921,29 +927,32 @@ pub const SOFTWARE_AV1_BROKEN_ENCODER_NAME: &str = "libsvtav1";
 
 /// `software`: `video.cpp:1158-1232` (no platform condition).
 pub static SOFTWARE: EncoderDef = EncoderDef {
-    name: "software", // 1162
-    platforms: ALL_PLATFORMS, // 1161 (unconditional)
-    base_dev_type: HwDeviceType::None, // 1164
-    derived_dev_type: HwDeviceType::None, // 1165
-    dev_pix_fmt: PixFmt::None, // 1166
-    pix_fmt_8bit: PixFmt::Yuv420p, // 1167
-    pix_fmt_10bit: PixFmt::Yuv420p10, // 1168
-    pix_fmt_yuv444_8bit: PixFmt::Yuv444p, // 1169
+    name: "software",                        // 1162
+    platforms: ALL_PLATFORMS,                // 1161 (unconditional)
+    base_dev_type: HwDeviceType::None,       // 1164
+    derived_dev_type: HwDeviceType::None,    // 1165
+    dev_pix_fmt: PixFmt::None,               // 1166
+    pix_fmt_8bit: PixFmt::Yuv420p,           // 1167
+    pix_fmt_10bit: PixFmt::Yuv420p10,        // 1168
+    pix_fmt_yuv444_8bit: PixFmt::Yuv444p,    // 1169
     pix_fmt_yuv444_10bit: PixFmt::Yuv444p10, // 1170
-    init_hw_input: HwInputInit::None, // 1171 (`nullptr`)
+    init_hw_input: HwInputInit::None,        // 1171 (`nullptr`)
     // 1173-1197. libsvtav1 takes different presets than libx264/libx265.
     // We set an infinite GOP length, use a low delay prediction structure,
     // force I frames to be key frames, and set max bitrate to default to work
     // around a FFmpeg bug with CBR mode.
     av1: CodecFormat {
         common: &[
-            str_opt("svtav1-params", "keyint=-1:pred-struct=1:force-key-frames=1:mbr=0"), // 1179
+            str_opt(
+                "svtav1-params",
+                "keyint=-1:pred-struct=1:force-key-frames=1:mbr=0",
+            ), // 1179
             cfg_opt("preset", ConfigKey::SwSvtav1Preset), // 1180
         ],
-        sdr: NO_OPTIONS, // 1182
-        hdr: NO_OPTIONS, // 1183
-        sdr444: NO_OPTIONS, // 1184
-        hdr444: NO_OPTIONS, // 1185
+        sdr: NO_OPTIONS,      // 1182
+        hdr: NO_OPTIONS,      // 1183
+        sdr444: NO_OPTIONS,   // 1184
+        hdr444: NO_OPTIONS,   // 1185
         fallback: NO_OPTIONS, // 1186
         name: "", // 1194 (`{}`; `"libsvtav1"` only with ENABLE_BROKEN_AV1_ENCODER, 1188-1192)
     },
@@ -953,89 +962,89 @@ pub static SOFTWARE: EncoderDef = EncoderDef {
     // set 'keyint=-1' in the parameters ourselves.
     hevc: CodecFormat {
         common: &[
-            int_opt("forced-idr", 1), // 1204
+            int_opt("forced-idr", 1),                   // 1204
             str_opt("x265-params", "info=0:keyint=-1"), // 1205
-            cfg_opt("preset", ConfigKey::SwPreset), // 1206
-            cfg_opt("tune", ConfigKey::SwTune), // 1207
+            cfg_opt("preset", ConfigKey::SwPreset),     // 1206
+            cfg_opt("tune", ConfigKey::SwTune),         // 1207
         ],
-        sdr: NO_OPTIONS, // 1209
-        hdr: NO_OPTIONS, // 1210
-        sdr444: NO_OPTIONS, // 1211
-        hdr444: NO_OPTIONS, // 1212
+        sdr: NO_OPTIONS,      // 1209
+        hdr: NO_OPTIONS,      // 1210
+        sdr444: NO_OPTIONS,   // 1211
+        hdr444: NO_OPTIONS,   // 1212
         fallback: NO_OPTIONS, // 1213
-        name: "libx265", // 1214
+        name: "libx265",      // 1214
     },
     // 1217-1230
     h264: CodecFormat {
         common: &[
             cfg_opt("preset", ConfigKey::SwPreset), // 1220
-            cfg_opt("tune", ConfigKey::SwTune), // 1221
+            cfg_opt("tune", ConfigKey::SwTune),     // 1221
         ],
-        sdr: NO_OPTIONS, // 1223
-        hdr: NO_OPTIONS, // 1224
-        sdr444: NO_OPTIONS, // 1225
-        hdr444: NO_OPTIONS, // 1226
+        sdr: NO_OPTIONS,      // 1223
+        hdr: NO_OPTIONS,      // 1224
+        sdr444: NO_OPTIONS,   // 1225
+        hdr444: NO_OPTIONS,   // 1226
         fallback: NO_OPTIONS, // 1227
-        name: "libx264", // 1228
+        name: "libx264",      // 1228
     },
     flags: flag::H264_ONLY | flag::PARALLEL_ENCODING | flag::ALWAYS_REPROBE | flag::YUV444_SUPPORT, // 1231
 };
 
 /// `vaapi`: `video.cpp:1234-1299` (`__linux__ || __FreeBSD__`).
 pub static VAAPI: EncoderDef = EncoderDef {
-    name: "vaapi", // 1239
+    name: "vaapi",                                    // 1239
     platforms: &[Platform::Linux, Platform::FreeBsd], // 1234
-    base_dev_type: HwDeviceType::Vaapi, // 1241
-    derived_dev_type: HwDeviceType::None, // 1242
-    dev_pix_fmt: PixFmt::Vaapi, // 1243
-    pix_fmt_8bit: PixFmt::Nv12, // 1244
-    pix_fmt_10bit: PixFmt::P010, // 1245
-    pix_fmt_yuv444_8bit: PixFmt::None, // 1246
-    pix_fmt_yuv444_10bit: PixFmt::None, // 1247
-    init_hw_input: HwInputInit::Vaapi, // 1248
+    base_dev_type: HwDeviceType::Vaapi,               // 1241
+    derived_dev_type: HwDeviceType::None,             // 1242
+    dev_pix_fmt: PixFmt::Vaapi,                       // 1243
+    pix_fmt_8bit: PixFmt::Nv12,                       // 1244
+    pix_fmt_10bit: PixFmt::P010,                      // 1245
+    pix_fmt_yuv444_8bit: PixFmt::None,                // 1246
+    pix_fmt_yuv444_10bit: PixFmt::None,               // 1247
+    init_hw_input: HwInputInit::Vaapi,                // 1248
     // 1250-1264
     av1: CodecFormat {
         common: &[
-            int_opt("async_depth", 1), // 1253
+            int_opt("async_depth", 1),               // 1253
             cfg_opt("blbrc", ConfigKey::VaapiBlbrc), // 1254
-            int_opt("idr_interval", INT_MAX), // 1255
+            int_opt("idr_interval", INT_MAX),        // 1255
         ],
-        sdr: NO_OPTIONS, // 1257
-        hdr: NO_OPTIONS, // 1258
-        sdr444: NO_OPTIONS, // 1259
-        hdr444: NO_OPTIONS, // 1260
+        sdr: NO_OPTIONS,      // 1257
+        hdr: NO_OPTIONS,      // 1258
+        sdr444: NO_OPTIONS,   // 1259
+        hdr444: NO_OPTIONS,   // 1260
         fallback: NO_OPTIONS, // 1261
-        name: "av1_vaapi", // 1262
+        name: "av1_vaapi",    // 1262
     },
     // 1265-1280
     hevc: CodecFormat {
         common: &[
-            int_opt("async_depth", 1), // 1268
+            int_opt("async_depth", 1),               // 1268
             cfg_opt("blbrc", ConfigKey::VaapiBlbrc), // 1269
-            int_opt("sei", 0), // 1270
-            int_opt("idr_interval", INT_MAX), // 1271
+            int_opt("sei", 0),                       // 1270
+            int_opt("idr_interval", INT_MAX),        // 1271
         ],
-        sdr: NO_OPTIONS, // 1273
-        hdr: NO_OPTIONS, // 1274
-        sdr444: NO_OPTIONS, // 1275
-        hdr444: NO_OPTIONS, // 1276
+        sdr: NO_OPTIONS,      // 1273
+        hdr: NO_OPTIONS,      // 1274
+        sdr444: NO_OPTIONS,   // 1275
+        hdr444: NO_OPTIONS,   // 1276
         fallback: NO_OPTIONS, // 1277
-        name: "hevc_vaapi", // 1278
+        name: "hevc_vaapi",   // 1278
     },
     // 1281-1296
     h264: CodecFormat {
         common: &[
-            int_opt("async_depth", 1), // 1284
+            int_opt("async_depth", 1),               // 1284
             cfg_opt("blbrc", ConfigKey::VaapiBlbrc), // 1285
-            int_opt("sei", 0), // 1286
-            int_opt("idr_interval", INT_MAX), // 1287
+            int_opt("sei", 0),                       // 1286
+            int_opt("idr_interval", INT_MAX),        // 1287
         ],
-        sdr: NO_OPTIONS, // 1289
-        hdr: NO_OPTIONS, // 1290
-        sdr444: NO_OPTIONS, // 1291
-        hdr444: NO_OPTIONS, // 1292
+        sdr: NO_OPTIONS,      // 1289
+        hdr: NO_OPTIONS,      // 1290
+        sdr444: NO_OPTIONS,   // 1291
+        hdr444: NO_OPTIONS,   // 1292
         fallback: NO_OPTIONS, // 1293
-        name: "h264_vaapi", // 1294
+        name: "h264_vaapi",   // 1294
     },
     // 1297: RC buffer size will be set in platform code if supported
     flags: flag::LIMITED_GOP_SIZE | flag::PARALLEL_ENCODING | flag::NO_RC_BUF_LIMIT, // 1298
@@ -1047,115 +1056,115 @@ pub static VAAPI: EncoderDef = EncoderDef {
 ///
 /// not used by Lunaris yet
 pub static VULKAN: EncoderDef = EncoderDef {
-    name: "vulkan", // 1303
+    name: "vulkan",                                   // 1303
     platforms: &[Platform::Linux, Platform::FreeBsd], // 1234, 1301
-    base_dev_type: HwDeviceType::Vulkan, // 1305
-    derived_dev_type: HwDeviceType::None, // 1306
-    dev_pix_fmt: PixFmt::Vulkan, // 1307
-    pix_fmt_8bit: PixFmt::Nv12, // 1308
-    pix_fmt_10bit: PixFmt::P010, // 1309
-    pix_fmt_yuv444_8bit: PixFmt::None, // 1310
-    pix_fmt_yuv444_10bit: PixFmt::None, // 1311
-    init_hw_input: HwInputInit::Vulkan, // 1312
+    base_dev_type: HwDeviceType::Vulkan,              // 1305
+    derived_dev_type: HwDeviceType::None,             // 1306
+    dev_pix_fmt: PixFmt::Vulkan,                      // 1307
+    pix_fmt_8bit: PixFmt::Nv12,                       // 1308
+    pix_fmt_10bit: PixFmt::P010,                      // 1309
+    pix_fmt_yuv444_8bit: PixFmt::None,                // 1310
+    pix_fmt_yuv444_10bit: PixFmt::None,               // 1311
+    init_hw_input: HwInputInit::Vulkan,               // 1312
     // 1314-1332 (AV1)
     av1: CodecFormat {
         common: &[
-            int_opt("idr_interval", INT_MAX), // 1317
-            cfg_opt("tune", ConfigKey::VkTune), // 1318
+            int_opt("idr_interval", INT_MAX),        // 1317
+            cfg_opt("tune", ConfigKey::VkTune),      // 1318
             cfg_opt("rc_mode", ConfigKey::VkRcMode), // 1319
-            int_opt("units", 0), // 1320
-            str_opt("usage", "stream"), // 1321
-            str_opt("content", "rendered"), // 1322
-            int_opt("async_depth", 1), // 1323
+            int_opt("units", 0),                     // 1320
+            str_opt("usage", "stream"),              // 1321
+            str_opt("content", "rendered"),          // 1322
+            int_opt("async_depth", 1),               // 1323
         ],
-        sdr: NO_OPTIONS, // 1325
-        hdr: NO_OPTIONS, // 1326
-        sdr444: NO_OPTIONS, // 1327
-        hdr444: NO_OPTIONS, // 1328
+        sdr: NO_OPTIONS,      // 1325
+        hdr: NO_OPTIONS,      // 1326
+        sdr444: NO_OPTIONS,   // 1327
+        hdr444: NO_OPTIONS,   // 1328
         fallback: NO_OPTIONS, // 1329
-        name: "av1_vulkan", // 1330
+        name: "av1_vulkan",   // 1330
     },
     // 1333-1351 (HEVC)
     hevc: CodecFormat {
         common: &[
-            int_opt("idr_interval", INT_MAX), // 1336
-            cfg_opt("tune", ConfigKey::VkTune), // 1337
+            int_opt("idr_interval", INT_MAX),        // 1336
+            cfg_opt("tune", ConfigKey::VkTune),      // 1337
             cfg_opt("rc_mode", ConfigKey::VkRcMode), // 1338
-            int_opt("units", 0), // 1339
-            str_opt("usage", "stream"), // 1340
-            str_opt("content", "rendered"), // 1341
-            int_opt("async_depth", 1), // 1342
+            int_opt("units", 0),                     // 1339
+            str_opt("usage", "stream"),              // 1340
+            str_opt("content", "rendered"),          // 1341
+            int_opt("async_depth", 1),               // 1342
         ],
-        sdr: NO_OPTIONS, // 1344
-        hdr: NO_OPTIONS, // 1345
-        sdr444: NO_OPTIONS, // 1346
-        hdr444: NO_OPTIONS, // 1347
+        sdr: NO_OPTIONS,      // 1344
+        hdr: NO_OPTIONS,      // 1345
+        sdr444: NO_OPTIONS,   // 1346
+        hdr444: NO_OPTIONS,   // 1347
         fallback: NO_OPTIONS, // 1348
-        name: "hevc_vulkan", // 1349
+        name: "hevc_vulkan",  // 1349
     },
     // 1352-1370 (H.264)
     h264: CodecFormat {
         common: &[
-            int_opt("idr_interval", INT_MAX), // 1355
-            cfg_opt("tune", ConfigKey::VkTune), // 1356
+            int_opt("idr_interval", INT_MAX),        // 1355
+            cfg_opt("tune", ConfigKey::VkTune),      // 1356
             cfg_opt("rc_mode", ConfigKey::VkRcMode), // 1357
-            int_opt("units", 0), // 1358
-            str_opt("usage", "stream"), // 1359
-            str_opt("content", "rendered"), // 1360
-            int_opt("async_depth", 1), // 1361
+            int_opt("units", 0),                     // 1358
+            str_opt("usage", "stream"),              // 1359
+            str_opt("content", "rendered"),          // 1360
+            int_opt("async_depth", 1),               // 1361
         ],
-        sdr: NO_OPTIONS, // 1363
-        hdr: NO_OPTIONS, // 1364
-        sdr444: NO_OPTIONS, // 1365
-        hdr444: NO_OPTIONS, // 1366
+        sdr: NO_OPTIONS,      // 1363
+        hdr: NO_OPTIONS,      // 1364
+        sdr444: NO_OPTIONS,   // 1365
+        hdr444: NO_OPTIONS,   // 1366
         fallback: NO_OPTIONS, // 1367
-        name: "h264_vulkan", // 1368
+        name: "h264_vulkan",  // 1368
     },
     flags: flag::LIMITED_GOP_SIZE | flag::PARALLEL_ENCODING, // 1371
 };
 
 /// `videotoolbox`: `video.cpp:1376-1451` (`#ifdef __APPLE__`).
 pub static VIDEOTOOLBOX: EncoderDef = EncoderDef {
-    name: "videotoolbox", // 1381
-    platforms: &[Platform::MacOs], // 1376
+    name: "videotoolbox",                      // 1381
+    platforms: &[Platform::MacOs],             // 1376
     base_dev_type: HwDeviceType::VideoToolbox, // 1383
-    derived_dev_type: HwDeviceType::None, // 1384
-    dev_pix_fmt: PixFmt::VideoToolbox, // 1385
-    pix_fmt_8bit: PixFmt::Nv12, // 1386
-    pix_fmt_10bit: PixFmt::P010, // 1387
-    pix_fmt_yuv444_8bit: PixFmt::None, // 1388
-    pix_fmt_yuv444_10bit: PixFmt::None, // 1389
-    init_hw_input: HwInputInit::VideoToolbox, // 1390
+    derived_dev_type: HwDeviceType::None,      // 1384
+    dev_pix_fmt: PixFmt::VideoToolbox,         // 1385
+    pix_fmt_8bit: PixFmt::Nv12,                // 1386
+    pix_fmt_10bit: PixFmt::P010,               // 1387
+    pix_fmt_yuv444_8bit: PixFmt::None,         // 1388
+    pix_fmt_yuv444_10bit: PixFmt::None,        // 1389
+    init_hw_input: HwInputInit::VideoToolbox,  // 1390
     // 1392-1408
     av1: CodecFormat {
         common: &[
-            cfg_opt("allow_sw", ConfigKey::VtAllowSw), // 1395
+            cfg_opt("allow_sw", ConfigKey::VtAllowSw),     // 1395
             cfg_opt("require_sw", ConfigKey::VtRequireSw), // 1396
-            cfg_opt("realtime", ConfigKey::VtRealtime), // 1397
-            int_opt("prio_speed", 1), // 1398
-            int_opt("max_ref_frames", 1), // 1399
+            cfg_opt("realtime", ConfigKey::VtRealtime),    // 1397
+            int_opt("prio_speed", 1),                      // 1398
+            int_opt("max_ref_frames", 1),                  // 1399
         ],
-        sdr: NO_OPTIONS, // 1401
-        hdr: NO_OPTIONS, // 1402
-        sdr444: NO_OPTIONS, // 1403
-        hdr444: NO_OPTIONS, // 1404
-        fallback: NO_OPTIONS, // 1405
+        sdr: NO_OPTIONS,          // 1401
+        hdr: NO_OPTIONS,          // 1402
+        sdr444: NO_OPTIONS,       // 1403
+        hdr444: NO_OPTIONS,       // 1404
+        fallback: NO_OPTIONS,     // 1405
         name: "av1_videotoolbox", // 1406
     },
     // 1409-1425
     hevc: CodecFormat {
         common: &[
-            cfg_opt("allow_sw", ConfigKey::VtAllowSw), // 1412
+            cfg_opt("allow_sw", ConfigKey::VtAllowSw),     // 1412
             cfg_opt("require_sw", ConfigKey::VtRequireSw), // 1413
-            cfg_opt("realtime", ConfigKey::VtRealtime), // 1414
-            int_opt("prio_speed", 1), // 1415
-            int_opt("max_ref_frames", 1), // 1416
+            cfg_opt("realtime", ConfigKey::VtRealtime),    // 1414
+            int_opt("prio_speed", 1),                      // 1415
+            int_opt("max_ref_frames", 1),                  // 1416
         ],
-        sdr: NO_OPTIONS, // 1418
-        hdr: NO_OPTIONS, // 1419
-        sdr444: NO_OPTIONS, // 1420
-        hdr444: NO_OPTIONS, // 1421
-        fallback: NO_OPTIONS, // 1422
+        sdr: NO_OPTIONS,           // 1418
+        hdr: NO_OPTIONS,           // 1419
+        sdr444: NO_OPTIONS,        // 1420
+        hdr444: NO_OPTIONS,        // 1421
+        fallback: NO_OPTIONS,      // 1422
         name: "hevc_videotoolbox", // 1423
     },
     // 1426-1449. max_ref_frames is intentionally omitted for H.264 because
@@ -1164,17 +1173,17 @@ pub static VIDEOTOOLBOX: EncoderDef = EncoderDef {
     // inflation (~3x) and frame drops (1428-1432, LizardByte/Sunshine#5013).
     h264: CodecFormat {
         common: &[
-            cfg_opt("allow_sw", ConfigKey::VtAllowSw), // 1434
+            cfg_opt("allow_sw", ConfigKey::VtAllowSw),     // 1434
             cfg_opt("require_sw", ConfigKey::VtRequireSw), // 1435
-            cfg_opt("realtime", ConfigKey::VtRealtime), // 1436
-            int_opt("prio_speed", 1), // 1437
+            cfg_opt("realtime", ConfigKey::VtRealtime),    // 1436
+            int_opt("prio_speed", 1),                      // 1437
         ],
-        sdr: NO_OPTIONS, // 1439
-        hdr: NO_OPTIONS, // 1440
-        sdr444: NO_OPTIONS, // 1441
-        hdr444: NO_OPTIONS, // 1442
+        sdr: NO_OPTIONS,                             // 1439
+        hdr: NO_OPTIONS,                             // 1440
+        sdr444: NO_OPTIONS,                          // 1441
+        hdr444: NO_OPTIONS,                          // 1442
         fallback: &[str_opt("flags", "-low_delay")], // 1445
-        name: "h264_videotoolbox", // 1447
+        name: "h264_videotoolbox",                   // 1447
     },
     flags: flag::PARALLEL_ENCODING, // 1450
 };
@@ -1246,9 +1255,17 @@ pub fn options_for(
         }
     };
     apply(format.common);
-    apply(if params.dynamic_range != 0 { format.hdr } else { format.sdr });
+    apply(if params.dynamic_range != 0 {
+        format.hdr
+    } else {
+        format.sdr
+    });
     if params.chroma_sampling_type == 1 {
-        apply(if params.dynamic_range != 0 { format.hdr444 } else { format.sdr444 });
+        apply(if params.dynamic_range != 0 {
+            format.hdr444
+        } else {
+            format.sdr444
+        });
     }
     if retry {
         apply(format.fallback);
@@ -1285,7 +1302,11 @@ pub enum Profile {
 }
 
 /// Port of `select_h264_profile` (`video.cpp:152-162`).
-pub fn select_h264_profile(encoder_name: &str, chroma_sampling_type: i32, amd_coder: i32) -> Profile {
+pub fn select_h264_profile(
+    encoder_name: &str,
+    chroma_sampling_type: i32,
+    amd_coder: i32,
+) -> Profile {
     if chroma_sampling_type == 1 {
         return Profile::H264High444Predictive;
     }
@@ -1694,11 +1715,23 @@ mod tests {
     #[test]
     fn h264_profile_branches() {
         // video.cpp:152-162
-        assert_eq!(select_h264_profile("h264_amf", 1, 2), Profile::H264High444Predictive);
-        assert_eq!(select_h264_profile("h264_nvenc", 1, 0), Profile::H264High444Predictive);
-        assert_eq!(select_h264_profile("h264_amf", 0, AMF_CODER_CAVLC), Profile::H264ConstrainedBaseline);
+        assert_eq!(
+            select_h264_profile("h264_amf", 1, 2),
+            Profile::H264High444Predictive
+        );
+        assert_eq!(
+            select_h264_profile("h264_nvenc", 1, 0),
+            Profile::H264High444Predictive
+        );
+        assert_eq!(
+            select_h264_profile("h264_amf", 0, AMF_CODER_CAVLC),
+            Profile::H264ConstrainedBaseline
+        );
         assert_eq!(select_h264_profile("h264_amf", 0, 0), Profile::H264High);
-        assert_eq!(select_h264_profile("h264_nvenc", 0, AMF_CODER_CAVLC), Profile::H264High);
+        assert_eq!(
+            select_h264_profile("h264_nvenc", 0, AMF_CODER_CAVLC),
+            Profile::H264High
+        );
     }
 
     #[test]
@@ -1710,7 +1743,10 @@ mod tests {
         assert_eq!(profile(1, 0, 0, "hevc_nvenc", 0), Profile::HevcMain);
         assert_eq!(profile(2, 1, 0, "av1_nvenc", 0), Profile::Av1Main);
         assert_eq!(profile(2, 0, 1, "av1_nvenc", 0), Profile::Av1High);
-        assert_eq!(profile(0, 0, 0, "h264_amf", 2), Profile::H264ConstrainedBaseline);
+        assert_eq!(
+            profile(0, 0, 0, "h264_amf", 2),
+            Profile::H264ConstrainedBaseline
+        );
         assert_eq!(profile(7, 0, 0, "x", 0), Profile::Unset);
     }
 
@@ -1722,7 +1758,10 @@ mod tests {
         assert_eq!(gop(flag::LIMITED_GOP_SIZE), (32767, i32::MAX));
         assert_eq!(gop(flag::FIXED_GOP_SIZE), (120, 120));
         // FIXED_GOP_SIZE wins over LIMITED_GOP_SIZE (checked first, 2089).
-        assert_eq!(gop(flag::FIXED_GOP_SIZE | flag::LIMITED_GOP_SIZE), (120, 120));
+        assert_eq!(
+            gop(flag::FIXED_GOP_SIZE | flag::LIMITED_GOP_SIZE),
+            (120, 120)
+        );
         assert_eq!(gop(VAAPI.flags), (32767, i32::MAX));
         assert_eq!(gop(MEDIAFOUNDATION.flags), (120, 120));
     }
@@ -1744,7 +1783,15 @@ mod tests {
     fn rate_control_hardware() {
         // 20000 kbps @ 60 fps, hardware, default flags (video.cpp:2247-2271).
         let p = params(1920, 1080, 60);
-        let rc = rate_control(flag::PARALLEL_ENCODING, "amdvce", true, 1, &p, DEFAULT_MAX_BITRATE, 0);
+        let rc = rate_control(
+            flag::PARALLEL_ENCODING,
+            "amdvce",
+            true,
+            1,
+            &p,
+            DEFAULT_MAX_BITRATE,
+            0,
+        );
         assert_eq!(rc.rc_max_rate, 20_000_000);
         assert_eq!(rc.bit_rate, 20_000_000);
         assert_eq!(rc.rc_min_rate, Some(20_000_000));
@@ -1763,15 +1810,39 @@ mod tests {
     fn rate_control_software_multi_slice() {
         // Software with slices > 1: buffer scaled by 1.5x (video.cpp:2264-2269).
         let p = params(1920, 1080, 60);
-        let rc = rate_control(SOFTWARE.flags, "software", false, 4, &p, DEFAULT_MAX_BITRATE, 0);
+        let rc = rate_control(
+            SOFTWARE.flags,
+            "software",
+            false,
+            4,
+            &p,
+            DEFAULT_MAX_BITRATE,
+            0,
+        );
         assert_eq!(rc.rc_buffer_size, Some(500_000)); // 20_000_000 / ((60*10)/15 = 40)
-        // Software HEVC always scales, even with one slice.
+                                                      // Software HEVC always scales, even with one slice.
         let mut hevc = p;
         hevc.video_format = 1;
-        let rc = rate_control(SOFTWARE.flags, "software", false, 1, &hevc, DEFAULT_MAX_BITRATE, 0);
+        let rc = rate_control(
+            SOFTWARE.flags,
+            "software",
+            false,
+            1,
+            &hevc,
+            DEFAULT_MAX_BITRATE,
+            0,
+        );
         assert_eq!(rc.rc_buffer_size, Some(500_000));
         // Software H.264, one slice: plain bitrate / framerate.
-        let rc = rate_control(SOFTWARE.flags, "software", false, 1, &p, DEFAULT_MAX_BITRATE, 0);
+        let rc = rate_control(
+            SOFTWARE.flags,
+            "software",
+            false,
+            1,
+            &p,
+            DEFAULT_MAX_BITRATE,
+            0,
+        );
         assert_eq!(rc.rc_buffer_size, Some(333_333));
     }
 
@@ -1779,7 +1850,15 @@ mod tests {
     fn rate_control_cbr_with_vbr_and_relaxed_compliance() {
         // quicksync flags (video.cpp:977): CBR_WITH_VBR | RELAXED_COMPLIANCE | NO_RC_BUF_LIMIT
         let p = params(1920, 1080, 60);
-        let rc = rate_control(QUICKSYNC.flags, "quicksync", true, 1, &p, DEFAULT_MAX_BITRATE, 0);
+        let rc = rate_control(
+            QUICKSYNC.flags,
+            "quicksync",
+            true,
+            1,
+            &p,
+            DEFAULT_MAX_BITRATE,
+            0,
+        );
         assert_eq!(rc.rc_max_rate, 20_000_000);
         assert_eq!(rc.bit_rate, 19_999_999); // 2254
         assert_eq!(rc.rc_min_rate, None);
@@ -1831,11 +1910,23 @@ mod tests {
         assert_eq!(AMDVCE.codec_from_video_format(1).name, "hevc_amf");
         assert_eq!(AMDVCE.codec_from_video_format(2).name, "av1_amf");
         assert_eq!(AMDVCE.codec_from_video_format(9).name, "h264_amf");
-        let linux: Vec<_> = encoders_for(Platform::Linux).iter().map(|e| e.name).collect();
+        let linux: Vec<_> = encoders_for(Platform::Linux)
+            .iter()
+            .map(|e| e.name)
+            .collect();
         assert_eq!(linux, vec!["nvenc", "vulkan", "vaapi", "software"]);
-        let win: Vec<_> = encoders_for(Platform::Windows).iter().map(|e| e.name).collect();
-        assert_eq!(win, vec!["quicksync", "amdvce", "mediafoundation", "software"]);
-        let mac: Vec<_> = encoders_for(Platform::MacOs).iter().map(|e| e.name).collect();
+        let win: Vec<_> = encoders_for(Platform::Windows)
+            .iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(
+            win,
+            vec!["quicksync", "amdvce", "mediafoundation", "software"]
+        );
+        let mac: Vec<_> = encoders_for(Platform::MacOs)
+            .iter()
+            .map(|e| e.name)
+            .collect();
         assert_eq!(mac, vec!["videotoolbox", "software"]);
     }
 

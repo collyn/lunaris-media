@@ -562,7 +562,10 @@ impl VaapiDmabufConverter {
         let mut attribs = [VASurfaceAttrib {
             type_: VA_SURFACE_ATTRIB_PIXEL_FORMAT,
             flags: VA_SURFACE_ATTRIB_SETTABLE,
-            value: VAGenericValue { type_: VA_GENERIC_VALUE_TYPE_INTEGER, value: va_fourcc as u64 },
+            value: VAGenericValue {
+                type_: VA_GENERIC_VALUE_TYPE_INTEGER,
+                value: va_fourcc as u64,
+            },
         }];
         let mut surface: VASurfaceID = VA_INVALID_ID;
         unsafe {
@@ -594,12 +597,15 @@ impl VaapiDmabufConverter {
             unsafe { (self.va.destroy_surfaces)(self.display, &mut surface, 1) };
             return Err(e);
         }
-        let fds: Vec<RawFd> =
-            desc.objects[..(desc.num_objects as usize).min(4)].iter().map(|o| o.fd).collect();
+        let fds: Vec<RawFd> = desc.objects[..(desc.num_objects as usize).min(4)]
+            .iter()
+            .map(|o| o.fd)
+            .collect();
         let layer = desc.layers[0];
         let planes = (layer.num_planes as usize).clamp(1, 4);
-        let aux: Vec<(u32, u32)> =
-            (1..planes).map(|i| (layer.offset[i], layer.pitch[i])).collect();
+        let aux: Vec<(u32, u32)> = (1..planes)
+            .map(|i| (layer.offset[i], layer.pitch[i]))
+            .collect();
         let staging = Staging {
             surface,
             fds,
@@ -666,8 +672,13 @@ impl VaapiDmabufConverter {
     }
 
     /// Colour-convert (and scale) the RGB surface `src` into NV12 `dst`.
-    fn convert_surface(&mut self, src: VASurfaceID, width: u32, height: u32, dst: u32) -> Result<(), MediaError> {
-
+    fn convert_surface(
+        &mut self,
+        src: VASurfaceID,
+        width: u32,
+        height: u32,
+        dst: u32,
+    ) -> Result<(), MediaError> {
         let src_rect = VARectangle {
             x: 0,
             y: 0,

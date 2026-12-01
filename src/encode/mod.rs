@@ -187,11 +187,17 @@ impl WindowsAutoEncoder {
     }
 
     fn supports_native_d3d11_amf(config: &EncoderConfig) -> bool {
-        matches!(config.codec, VideoCodec::H264 | VideoCodec::H265 | VideoCodec::AV1) && Self::has_d3d11_pair(config)
+        matches!(
+            config.codec,
+            VideoCodec::H264 | VideoCodec::H265 | VideoCodec::AV1
+        ) && Self::has_d3d11_pair(config)
     }
 
     fn supports_native_d3d11_qsv(config: &EncoderConfig) -> bool {
-        matches!(config.codec, VideoCodec::H264 | VideoCodec::H265 | VideoCodec::AV1) && Self::has_d3d11_pair(config)
+        matches!(
+            config.codec,
+            VideoCodec::H264 | VideoCodec::H265 | VideoCodec::AV1
+        ) && Self::has_d3d11_pair(config)
     }
 
     fn should_try_native_nvenc(config: &EncoderConfig) -> bool {
@@ -274,7 +280,10 @@ impl VideoEncoder for WindowsAutoEncoder {
                 Ok(encoder)
             }) {
                 Ok(encoder) if encoder.encoder_info().hw_type == HwAccelType::Amf => {
-                    log::info!("Selected FFmpeg AMF encoder ({})", encoder.encoder_info().name);
+                    log::info!(
+                        "Selected FFmpeg AMF encoder ({})",
+                        encoder.encoder_info().name
+                    );
                     self.backend = Some(WindowsEncoderBackend::Ffmpeg(encoder));
                     return Ok(());
                 }
@@ -500,7 +509,10 @@ impl VideoEncoder for MacAutoEncoder {
         self.shutdown();
         let wants_ffmpeg = config.force_ffmpeg
             || std::env::var("LUNARIS_MAC_ENCODER").is_ok_and(|v| v.eq_ignore_ascii_case("ffmpeg"));
-        if !wants_ffmpeg && !config.yuv444 && videotoolbox::VideoToolboxEncoder::supports(config.codec) {
+        if !wants_ffmpeg
+            && !config.yuv444
+            && videotoolbox::VideoToolboxEncoder::supports(config.codec)
+        {
             let mut encoder = videotoolbox::VideoToolboxEncoder::new();
             match encoder.initialize(config) {
                 Ok(()) => {
@@ -516,7 +528,11 @@ impl VideoEncoder for MacAutoEncoder {
         Ok(())
     }
 
-    fn encode(&mut self, buffer: &GpuBuffer, pts_us: u64) -> Result<Vec<EncodedVideoFrame>, MediaError> {
+    fn encode(
+        &mut self,
+        buffer: &GpuBuffer,
+        pts_us: u64,
+    ) -> Result<Vec<EncodedVideoFrame>, MediaError> {
         self.backend()?.encode(buffer, pts_us)
     }
 
@@ -538,7 +554,11 @@ impl VideoEncoder for MacAutoEncoder {
         match self.backend.as_ref() {
             Some(MacEncoderBackend::Native(e)) => e.encoder_info(),
             Some(MacEncoderBackend::Ffmpeg(e)) => e.encoder_info(),
-            None => EncoderInfo { name: "none".into(), hw_type: HwAccelType::VideoToolbox, supported_codecs: vec![] },
+            None => EncoderInfo {
+                name: "none".into(),
+                hw_type: HwAccelType::VideoToolbox,
+                supported_codecs: vec![],
+            },
         }
     }
 
@@ -557,12 +577,23 @@ impl VideoEncoder for MacAutoEncoder {
     }
 }
 
-pub fn probe_hardware_encoder(codec: VideoCodec, width: u32, height: u32, fps: u32) -> Option<EncoderInfo> {
+pub fn probe_hardware_encoder(
+    codec: VideoCodec,
+    width: u32,
+    height: u32,
+    fps: u32,
+) -> Option<EncoderInfo> {
     probe_encoder_with(codec, width, height, fps, true)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn probe_encoder_with(codec: VideoCodec, width: u32, height: u32, fps: u32, hardware_only: bool) -> Option<EncoderInfo> {
+fn probe_encoder_with(
+    codec: VideoCodec,
+    width: u32,
+    height: u32,
+    fps: u32,
+    hardware_only: bool,
+) -> Option<EncoderInfo> {
     let mut encoder = create_encoder().ok()?;
     let config = EncoderConfig {
         codec,
@@ -577,7 +608,13 @@ fn probe_encoder_with(codec: VideoCodec, width: u32, height: u32, fps: u32, hard
     match encoder.initialize(&config) {
         Ok(()) => Some(encoder.encoder_info()),
         Err(e) => {
-            log::info!("Encoder probe for {:?} {}x{}: no usable encoder ({})", codec, width, height, e);
+            log::info!(
+                "Encoder probe for {:?} {}x{}: no usable encoder ({})",
+                codec,
+                width,
+                height,
+                e
+            );
             None
         }
     }
@@ -590,13 +627,25 @@ fn probe_encoder_with(codec: VideoCodec, width: u32, height: u32, fps: u32, hard
 /// capture backend's own routine; Sunshine's `probe_encoders` likewise probes
 /// against its real display device (`reset_display`, video.cpp).
 #[cfg(target_os = "windows")]
-fn probe_encoder_with(codec: VideoCodec, width: u32, height: u32, fps: u32, hardware_only: bool) -> Option<EncoderInfo> {
+fn probe_encoder_with(
+    codec: VideoCodec,
+    width: u32,
+    height: u32,
+    fps: u32,
+    hardware_only: bool,
+) -> Option<EncoderInfo> {
     use windows::core::Interface;
 
     let (device, context) = match crate::capture::windows::DxgiCapture::create_d3d11_device() {
         Ok(pair) => pair,
         Err(e) => {
-            log::info!("Encoder probe for {:?} {}x{}: no D3D11 device ({})", codec, width, height, e);
+            log::info!(
+                "Encoder probe for {:?} {}x{}: no D3D11 device ({})",
+                codec,
+                width,
+                height,
+                e
+            );
             return None;
         }
     };
@@ -629,7 +678,13 @@ fn probe_encoder_with(codec: VideoCodec, width: u32, height: u32, fps: u32, hard
     match result {
         Ok(info) => Some(info),
         Err(e) => {
-            log::info!("Encoder probe for {:?} {}x{}: no usable encoder ({})", codec, width, height, e);
+            log::info!(
+                "Encoder probe for {:?} {}x{}: no usable encoder ({})",
+                codec,
+                width,
+                height,
+                e
+            );
             None
         }
     }
@@ -724,7 +779,10 @@ fn describe_drm_gpu() -> Option<String> {
 /// First DRM card whose PCI vendor id satisfies `want`.
 #[cfg(target_os = "linux")]
 fn describe_drm_gpu_matching(want: impl Fn(&str) -> bool) -> Option<String> {
-    let mut entries: Vec<_> = std::fs::read_dir("/sys/class/drm").ok()?.flatten().collect();
+    let mut entries: Vec<_> = std::fs::read_dir("/sys/class/drm")
+        .ok()?
+        .flatten()
+        .collect();
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
         let file_name = entry.file_name();
@@ -762,7 +820,9 @@ fn describe_drm_device(device_dir: &std::path::Path) -> Option<String> {
         .or_else(|| read_trimmed(device_dir.join("product_info")))
         .filter(|name| !name.is_empty())
     {
-        return Some(format!("{vendor_name} {product_name} (vendor={vendor}, device={device})"));
+        return Some(format!(
+            "{vendor_name} {product_name} (vendor={vendor}, device={device})"
+        ));
     }
 
     // Marketing name from the PCI ID database, e.g. "Radeon RX 6600/6600 XT/6600M".
@@ -789,9 +849,13 @@ fn describe_drm_device(device_dir: &std::path::Path) -> Option<String> {
 fn pci_ids_model_name(vendor: &str, device: &str) -> Option<String> {
     let vendor = vendor.trim_start_matches("0x").to_ascii_lowercase();
     let device = device.trim_start_matches("0x").to_ascii_lowercase();
-    let db = ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids"]
-        .iter()
-        .find_map(|p| std::fs::read_to_string(p).ok())?;
+    let db = [
+        "/usr/share/hwdata/pci.ids",
+        "/usr/share/misc/pci.ids",
+        "/usr/share/pci.ids",
+    ]
+    .iter()
+    .find_map(|p| std::fs::read_to_string(p).ok())?;
     parse_pci_ids_model(&db, &vendor, &device)
 }
 
@@ -811,7 +875,10 @@ fn parse_pci_ids_model(db: &str, vendor: &str, device: &str) -> Option<String> {
         }
         if in_vendor && !line.starts_with("\t\t") {
             let entry = &line[1..];
-            if entry.to_ascii_lowercase().starts_with(&format!("{device} ")) {
+            if entry
+                .to_ascii_lowercase()
+                .starts_with(&format!("{device} "))
+            {
                 let name = entry[device.len()..].trim();
                 let model = match (name.find('['), name.rfind(']')) {
                     (Some(a), Some(b)) if b > a => &name[a + 1..b],
@@ -832,13 +899,22 @@ mod gpu_name_tests {
 
     #[test]
     fn finds_bracketed_marketing_name() {
-        assert_eq!(parse_pci_ids_model(DB, "1002", "73ff").as_deref(), Some("Radeon RX 6600/6600 XT/6600M"));
-        assert_eq!(parse_pci_ids_model(DB, "10de", "1f08").as_deref(), Some("GeForce RTX 2060 Rev. A"));
+        assert_eq!(
+            parse_pci_ids_model(DB, "1002", "73ff").as_deref(),
+            Some("Radeon RX 6600/6600 XT/6600M")
+        );
+        assert_eq!(
+            parse_pci_ids_model(DB, "10de", "1f08").as_deref(),
+            Some("GeForce RTX 2060 Rev. A")
+        );
     }
 
     #[test]
     fn falls_back_to_plain_name_and_misses() {
-        assert_eq!(parse_pci_ids_model(DB, "10de", "1234").as_deref(), Some("Plain Name"));
+        assert_eq!(
+            parse_pci_ids_model(DB, "10de", "1234").as_deref(),
+            Some("Plain Name")
+        );
         assert_eq!(parse_pci_ids_model(DB, "1002", "ffff"), None);
         assert_eq!(parse_pci_ids_model(DB, "8086", "73ff"), None);
     }
@@ -950,9 +1026,17 @@ pub(crate) fn set_video_processor_colorspace(
             YCBCR_709
         }
     };
-    let input = D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: RGB_FULL };
-    let range = if colorspace.full_range { NOMINAL_0_255 } else { NOMINAL_16_235 };
-    let output = D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: matrix | range };
+    let input = D3D11_VIDEO_PROCESSOR_COLOR_SPACE {
+        _bitfield: RGB_FULL,
+    };
+    let range = if colorspace.full_range {
+        NOMINAL_0_255
+    } else {
+        NOMINAL_16_235
+    };
+    let output = D3D11_VIDEO_PROCESSOR_COLOR_SPACE {
+        _bitfield: matrix | range,
+    };
     unsafe {
         context.VideoProcessorSetStreamColorSpace(processor, 0, &input);
         context.VideoProcessorSetOutputColorSpace(processor, &output);

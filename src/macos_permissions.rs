@@ -19,7 +19,8 @@ extern "C" {
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
     fn AXIsProcessTrusted() -> bool;
-    fn AXIsProcessTrustedWithOptions(options: core_foundation::dictionary::CFDictionaryRef) -> bool;
+    fn AXIsProcessTrustedWithOptions(options: core_foundation::dictionary::CFDictionaryRef)
+        -> bool;
     static kAXTrustedCheckOptionPrompt: CFStringRef;
 }
 
@@ -32,7 +33,12 @@ pub struct Permissions {
 
 pub fn current() -> Permissions {
     // SAFETY: plain queries of this process's TCC state.
-    unsafe { Permissions { screen_recording: CGPreflightScreenCaptureAccess(), accessibility: AXIsProcessTrusted() } }
+    unsafe {
+        Permissions {
+            screen_recording: CGPreflightScreenCaptureAccess(),
+            accessibility: AXIsProcessTrusted(),
+        }
+    }
 }
 
 /// Asks for what is missing (macOS shows each prompt once per program; later
@@ -56,7 +62,10 @@ pub fn ask_missing() -> Permissions {
         // AXIsProcessTrustedWithOptions documents.
         unsafe {
             let key = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
-            let options = CFDictionary::from_CFType_pairs(&[(key.as_CFType(), CFBoolean::true_value().as_CFType())]);
+            let options = CFDictionary::from_CFType_pairs(&[(
+                key.as_CFType(),
+                CFBoolean::true_value().as_CFType(),
+            )]);
             AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef());
         }
     }

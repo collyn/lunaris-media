@@ -37,7 +37,10 @@ use lunaris_media::capture::gpu_buffer::GpuBuffer;
 use lunaris_media::capture::ScreenCapture;
 
 fn arg_values(args: &[String], name: &str) -> Vec<String> {
-    args.windows(2).filter(|w| w[0] == name).map(|w| w[1].clone()).collect()
+    args.windows(2)
+        .filter(|w| w[0] == name)
+        .map(|w| w[1].clone())
+        .collect()
 }
 
 fn arg_value(args: &[String], name: &str) -> Option<String> {
@@ -51,9 +54,17 @@ fn monotonic_us() -> u64 {
 }
 
 fn enumerate() {
-    println!("euid {} ; logind active graphical uid on seat0: {:?}", unsafe { libc::geteuid() }, auth::query_active_uid());
+    println!(
+        "euid {} ; logind active graphical uid on seat0: {:?}",
+        unsafe { libc::geteuid() },
+        auth::query_active_uid()
+    );
     let own = std::fs::read_link("/proc/self/exe").unwrap_or_default();
-    println!("this binary {} trusted for the allow-list: {:?}", own.display(), auth::trusted_file(&own).map(|_| "yes"));
+    println!(
+        "this binary {} trusted for the allow-list: {:?}",
+        own.display(),
+        auth::trusted_file(&own).map(|_| "yes")
+    );
     for path in kms::card_paths(Path::new("/dev/dri")) {
         let card = match Card::open(&path) {
             Ok(c) => c,
@@ -88,7 +99,11 @@ fn enumerate() {
                 d.width,
                 d.height,
                 d.refresh_mhz as f64 / 1000.0,
-                if d.flags & DISPLAY_ACTIVE != 0 { "active" } else { "OFF/blanked" }
+                if d.flags & DISPLAY_ACTIVE != 0 {
+                    "active"
+                } else {
+                    "OFF/blanked"
+                }
             );
             if let Ok(crtc) = card.crtc(d.crtc_id) {
                 match card.fb_layout(crtc.fb_id) {
@@ -104,7 +119,12 @@ fn enumerate() {
                     ),
                     Err(e) => println!("    fb {}: GETFB2: {}", crtc.fb_id, e),
                 }
-                println!("    crtc offset {},{} ACTIVE={:?}", crtc.x, crtc.y, card.crtc_active(d.crtc_id));
+                println!(
+                    "    crtc offset {},{} ACTIVE={:?}",
+                    crtc.x,
+                    crtc.y,
+                    card.crtc_active(d.crtc_id)
+                );
             }
             match card.cursor_on(d.crtc_id) {
                 Some(c) => {
@@ -118,11 +138,19 @@ fn enumerate() {
                         c.hot_y,
                         c.fb_id,
                         layout
-                            .map(|l| format!("{}x{} {} modifier {:#x}", l.width, l.height, kms::fourcc_str(l.fourcc), l.modifier))
+                            .map(|l| format!(
+                                "{}x{} {} modifier {:#x}",
+                                l.width,
+                                l.height,
+                                kms::fourcc_str(l.fourcc),
+                                l.modifier
+                            ))
                             .unwrap_or_default()
                     );
                 }
-                None => println!("    no hardware cursor on this CRTC (software cursor or pointer elsewhere)"),
+                None => println!(
+                    "    no hardware cursor on this CRTC (software cursor or pointer elsewhere)"
+                ),
             }
         }
     }
@@ -130,9 +158,17 @@ fn enumerate() {
 
 fn serve(args: &[String]) {
     let cfg = svc::ServiceConfig {
-        socket_path: PathBuf::from(arg_value(args, "--socket").unwrap_or_else(|| svc::DEFAULT_SOCKET_PATH.into())),
-        allow_exes: arg_values(args, "--allow-exe").into_iter().map(PathBuf::from).collect(),
-        allow_appimages: arg_values(args, "--allow-appimage").into_iter().map(PathBuf::from).collect(),
+        socket_path: PathBuf::from(
+            arg_value(args, "--socket").unwrap_or_else(|| svc::DEFAULT_SOCKET_PATH.into()),
+        ),
+        allow_exes: arg_values(args, "--allow-exe")
+            .into_iter()
+            .map(PathBuf::from)
+            .collect(),
+        allow_appimages: arg_values(args, "--allow-appimage")
+            .into_iter()
+            .map(PathBuf::from)
+            .collect(),
         max_clients: 4,
     };
     if let Err(e) = svc::serve(cfg) {
@@ -141,15 +177,41 @@ fn serve(args: &[String]) {
     }
 }
 
-fn save_png(frame: &lunaris_media::capture::CapturedFrame, card: &str, out: &Path, name: &str) -> Result<PathBuf, String> {
-    let GpuBuffer::DmaBuf { fd, offset, stride, modifier, width, height, fourcc, aux_planes, .. } = &frame.buffer else {
+fn save_png(
+    frame: &lunaris_media::capture::CapturedFrame,
+    card: &str,
+    out: &Path,
+    name: &str,
+) -> Result<PathBuf, String> {
+    let GpuBuffer::DmaBuf {
+        fd,
+        offset,
+        stride,
+        modifier,
+        width,
+        height,
+        fourcc,
+        aux_planes,
+        ..
+    } = &frame.buffer
+    else {
         return Err("not a DMA-BUF".into());
     };
     let node = kms::render_node_for_card(Path::new("/sys"), card).ok_or("no render node")?;
     lunaris_media::capture::dmabuf_caps::set_capture_render_node(Some(node));
-    let mut egl = lunaris_media::capture::egl_import::EglImporter::new().map_err(|e| e.to_string())?;
+    let mut egl =
+        lunaris_media::capture::egl_import::EglImporter::new().map_err(|e| e.to_string())?;
     let bgra = egl
-        .import_dmabuf_planes(*fd, *width, *height, *stride, *fourcc, *offset, *modifier, *aux_planes)
+        .import_dmabuf_planes(
+            *fd,
+            *width,
+            *height,
+            *stride,
+            *fourcc,
+            *offset,
+            *modifier,
+            *aux_planes,
+        )
         .map_err(|e| e.to_string())?;
     let mut rgba = bgra;
     for px in rgba.chunks_exact_mut(4) {
@@ -164,9 +226,15 @@ fn save_png(frame: &lunaris_media::capture::CapturedFrame, card: &str, out: &Pat
 }
 
 fn client(args: &[String]) {
-    let socket = PathBuf::from(arg_value(args, "--socket").unwrap_or_else(|| svc::DEFAULT_SOCKET_PATH.into()));
-    let frames: usize = arg_value(args, "--frames").and_then(|v| v.parse().ok()).unwrap_or(120);
-    let fps: u32 = arg_value(args, "--fps").and_then(|v| v.parse().ok()).unwrap_or(60);
+    let socket = PathBuf::from(
+        arg_value(args, "--socket").unwrap_or_else(|| svc::DEFAULT_SOCKET_PATH.into()),
+    );
+    let frames: usize = arg_value(args, "--frames")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(120);
+    let fps: u32 = arg_value(args, "--fps")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60);
     let out = PathBuf::from(arg_value(args, "--out").unwrap_or_else(|| ".".into()));
     let fds_start = open_fd_count();
     println!("open descriptors at start: {}", fds_start);
@@ -191,15 +259,26 @@ fn client(args: &[String]) {
             d.refresh_mhz as f64 / 1000.0,
             d.flags
         );
-        conn.send(&Message::Start { display_id: d.id, max_fps: fps, max_in_flight: 2 }, &[]).unwrap();
+        conn.send(
+            &Message::Start {
+                display_id: d.id,
+                max_fps: fps,
+                max_in_flight: 2,
+            },
+            &[],
+        )
+        .unwrap();
         let t0 = Instant::now();
         let (mut got, mut latency_sum, mut latency_max) = (0usize, 0u64, 0u64);
         let mut saved = false;
         let mut cursor_msgs = 0;
         let mut buffers = std::collections::HashSet::new();
-        let deadline = Instant::now() + Duration::from_secs(5 + frames as u64 / fps.max(1) as u64 * 2);
+        let deadline =
+            Instant::now() + Duration::from_secs(5 + frames as u64 / fps.max(1) as u64 * 2);
         while got < frames && Instant::now() < deadline {
-            let Ok(Some((msg, fds))) = conn.recv(Some(Duration::from_millis(500))) else { continue };
+            let Ok(Some((msg, fds))) = conn.recv(Some(Duration::from_millis(500))) else {
+                continue;
+            };
             match msg {
                 Message::Frame(f) => {
                     let lat = monotonic_us().saturating_sub(f.timestamp_us);
@@ -225,7 +304,12 @@ fn client(args: &[String]) {
                     if !saved && got >= 2 {
                         saved = true;
                         match captured_frame(&f, fds) {
-                            Ok(frame) => match save_png(&frame, &d.card, &out, &format!("display-{}", d.name)) {
+                            Ok(frame) => match save_png(
+                                &frame,
+                                &d.card,
+                                &out,
+                                &format!("display-{}", d.name),
+                            ) {
                                 Ok(p) => println!("   saved {}", p.display()),
                                 Err(e) => println!("   PNG readback failed: {}", e),
                             },
@@ -280,7 +364,11 @@ fn client(args: &[String]) {
     }
     drop(conn);
     drop(client);
-    println!("open descriptors after the raw protocol test: {} (start {})", open_fd_count(), fds_start);
+    println!(
+        "open descriptors after the raw protocol test: {} (start {})",
+        open_fd_count(),
+        fds_start
+    );
 
     // The real backend, as the agent uses it.
     std::env::set_var("LUNARIS_CAPTURE_SOCKET", &socket);
@@ -295,9 +383,17 @@ fn client(args: &[String]) {
         };
         let displays = cap.list_displays().await.unwrap_or_default();
         for d in &displays {
-            println!("backend display {} ({}) {}x{} primary {}", d.id, d.name, d.width, d.height, d.is_primary);
+            println!(
+                "backend display {} ({}) {}x{} primary {}",
+                d.id, d.name, d.width, d.height, d.is_primary
+            );
         }
-        let config = lunaris_media::types::StreamConfig { width: 1920, height: 1080, fps, ..Default::default() };
+        let config = lunaris_media::types::StreamConfig {
+            width: 1920,
+            height: 1080,
+            fps,
+            ..Default::default()
+        };
         if let Err(e) = cap.start("default", &config).await {
             println!("FAIL start: {}", e);
             return;
@@ -313,14 +409,28 @@ fn client(args: &[String]) {
                 }
             }
         }
-        println!("backend: {} new frames in {:.2}s", new, t0.elapsed().as_secs_f64());
+        println!(
+            "backend: {} new frames in {:.2}s",
+            new,
+            t0.elapsed().as_secs_f64()
+        );
         if let Some(c) = lunaris_media::capture::linux_wayland::pipewire_cursor() {
-            println!("backend cursor slot: {},{} visible {} image {}", c.x, c.y, c.visible, c.image.is_some());
+            println!(
+                "backend cursor slot: {},{} visible {} image {}",
+                c.x,
+                c.y,
+                c.visible,
+                c.image.is_some()
+            );
         }
         let _ = cap.stop().await;
     });
     drop(rt);
-    println!("open descriptors at the end: {} (start {})", open_fd_count(), fds_start);
+    println!(
+        "open descriptors at the end: {} (start {})",
+        open_fd_count(),
+        fds_start
+    );
 }
 
 fn main() {
@@ -341,7 +451,11 @@ fn main() {
 fn vm_rss_kb() -> u64 {
     std::fs::read_to_string("/proc/self/status")
         .ok()
-        .and_then(|s| s.lines().find(|l| l.starts_with("VmRSS:")).and_then(|l| l.split_whitespace().nth(1)?.parse().ok()))
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("VmRSS:"))
+                .and_then(|l| l.split_whitespace().nth(1)?.parse().ok())
+        })
         .unwrap_or(0)
 }
 
@@ -357,8 +471,12 @@ fn soak(args: &[String]) {
     use lunaris_media::types::{HwAccelType, VideoCodec};
 
     let socket = PathBuf::from(arg_value(args, "--socket").expect("--socket"));
-    let seconds: u64 = arg_value(args, "--seconds").and_then(|v| v.parse().ok()).unwrap_or(30);
-    let fps: u32 = arg_value(args, "--fps").and_then(|v| v.parse().ok()).unwrap_or(60);
+    let seconds: u64 = arg_value(args, "--seconds")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30);
+    let fps: u32 = arg_value(args, "--fps")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60);
     let want = arg_value(args, "--display");
     std::env::set_var("LUNARIS_CAPTURE_SOCKET", &socket);
     let fds_start = open_fd_count();

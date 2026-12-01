@@ -7,7 +7,12 @@ fn main() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     let key = |vk: u16, down: bool| {
         inj.keyboard_key(vk, down);
-        std::thread::sleep(std::time::Duration::from_millis(std::env::var("GAP_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(30)));
+        std::thread::sleep(std::time::Duration::from_millis(
+            std::env::var("GAP_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(30),
+        ));
     };
     let tap = |vk: u16| {
         key(vk, true);

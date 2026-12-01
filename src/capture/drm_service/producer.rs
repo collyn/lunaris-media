@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 use super::auth::{self, Deny, PeerFacts, RefusalLog};
 use super::kms::{self, Card, CursorPicture, CursorPlaneState, Grab};
 use super::protocol::{
-    ErrorCode, Message, StatusCode, WireCursor, WireDisplay, WireFrame, MAX_DISPLAYS, PROTOCOL_VERSION,
+    ErrorCode, Message, StatusCode, WireCursor, WireDisplay, WireFrame, MAX_DISPLAYS,
+    PROTOCOL_VERSION,
 };
 use super::transport::{Conn, Listener, TransportError};
 use crate::error::MediaError;
@@ -63,7 +64,11 @@ pub struct SystemAuthorizer {
 
 impl SystemAuthorizer {
     pub fn new(allow_exes: Vec<PathBuf>, allow_appimages: Vec<PathBuf>) -> Self {
-        SystemAuthorizer { allow_exes, allow_appimages, refusals: Mutex::new(RefusalLog::new()) }
+        SystemAuthorizer {
+            allow_exes,
+            allow_appimages,
+            refusals: Mutex::new(RefusalLog::new()),
+        }
     }
 }
 
@@ -76,8 +81,15 @@ impl Authorizer for SystemAuthorizer {
         let facts = match auth::gather_checked(cred.pid, cred.uid, pidfd.as_ref()) {
             Ok(f) => f,
             Err(d) => {
-                let f = PeerFacts { pid: cred.pid, uid: cred.uid, ..Default::default() };
-                self.refusals.lock().unwrap_or_else(|e| e.into_inner()).log(&f, &d);
+                let f = PeerFacts {
+                    pid: cred.pid,
+                    uid: cred.uid,
+                    ..Default::default()
+                };
+                self.refusals
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .log(&f, &d);
                 return Err(d);
             }
         };
@@ -95,7 +107,10 @@ impl Authorizer for SystemAuthorizer {
                 Ok(facts)
             }
             Err(d) => {
-                self.refusals.lock().unwrap_or_else(|e| e.into_inner()).log(&facts, &d);
+                self.refusals
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .log(&facts, &d);
                 Err(d)
             }
         }
@@ -120,7 +135,11 @@ impl KmsSource {
     }
 
     pub fn with_dev_dir(dev_dir: PathBuf) -> Self {
-        let mut s = KmsSource { dev_dir, cards: Vec::new(), warned_export: false };
+        let mut s = KmsSource {
+            dev_dir,
+            cards: Vec::new(),
+            warned_export: false,
+        };
         s.refresh_cards();
         s
     }
@@ -358,7 +377,10 @@ const BUSY_LINGER: Duration = Duration::from_millis(100);
 const MAX_LINGERING: usize = 16;
 
 fn refusal(deny: &Deny) -> Message {
-    Message::Error { code: ErrorCode::Unauthorized, message: deny.to_string() }
+    Message::Error {
+        code: ErrorCode::Unauthorized,
+        message: deny.to_string(),
+    }
 }
 
 /// Serve a client the authorizer has admitted.
@@ -377,7 +399,10 @@ fn run_admitted(
             let _ = conn.send(
                 &Message::Error {
                     code: ErrorCode::BadVersion,
-                    message: format!("service speaks version {}, client {}", PROTOCOL_VERSION, version),
+                    message: format!(
+                        "service speaks version {}, client {}",
+                        PROTOCOL_VERSION, version
+                    ),
                 },
                 &[],
             );
@@ -400,7 +425,13 @@ fn session_loop(
     stop: &AtomicBool,
     peer: &mut PeerFacts,
 ) -> Result<(), SessionEnd> {
-    send(conn, &Message::Hello { version: PROTOCOL_VERSION }, &[])?;
+    send(
+        conn,
+        &Message::Hello {
+            version: PROTOCOL_VERSION,
+        },
+        &[],
+    )?;
     let mut displays = source.displays();
     send(conn, &Message::DisplayList(displays.clone()), &[])?;
 
@@ -419,17 +450,27 @@ fn session_loop(
         if let Some(s) = &stream {
             // Paced by vblank: the wait below is the sleep, so only look for
             // messages here.
-            wake = if s.vblank && !paused { now } else { wake.min(s.next_due) };
+            wake = if s.vblank && !paused {
+                now
+            } else {
+                wake.min(s.next_due)
+            };
         }
         // Never sleep long, so `stop` is seen promptly.
-        let timeout = wake.saturating_duration_since(now).min(Duration::from_millis(250));
+        let timeout = wake
+            .saturating_duration_since(now)
+            .min(Duration::from_millis(250));
         match conn.recv(Some(timeout)) {
             Ok(Some((msg, _fds))) => match msg {
                 Message::ListDisplays => {
                     displays = source.displays();
                     send(conn, &Message::DisplayList(displays.clone()), &[])?;
                 }
-                Message::Start { display_id, max_fps, max_in_flight } => {
+                Message::Start {
+                    display_id,
+                    max_fps,
+                    max_in_flight,
+                } => {
                     displays = source.displays();
                     match displays.iter().find(|d| d.id == display_id) {
                         Some(d) => {
@@ -475,7 +516,10 @@ fn session_loop(
                 }
                 _ => {
                     let _ = conn.send(
-                        &Message::Error { code: ErrorCode::BadMessage, message: "unexpected message".into() },
+                        &Message::Error {
+                            code: ErrorCode::BadMessage,
+                            message: "unexpected message".into(),
+                        },
                         &[],
                     );
                     return Err(SessionEnd::ProtocolError);
@@ -485,7 +529,13 @@ fn session_loop(
             Err(TransportError::Closed) => return Err(SessionEnd::ClientClosed),
             Err(TransportError::Protocol(e)) => {
                 log::debug!("capture service: pid {}: {}", peer.pid, e);
-                let _ = conn.send(&Message::Error { code: ErrorCode::BadMessage, message: e.to_string() }, &[]);
+                let _ = conn.send(
+                    &Message::Error {
+                        code: ErrorCode::BadMessage,
+                        message: e.to_string(),
+                    },
+                    &[],
+                );
                 return Err(SessionEnd::ProtocolError);
             }
             Err(_) => return Err(SessionEnd::ClientClosed),
@@ -503,7 +553,14 @@ fn session_loop(
                         s.last_picture = None;
                         s.cursor.last_sent = None;
                         s.cursor.image_pending = s.cursor.picture.is_some();
-                        send(conn, &Message::Status { display_id: s.display.id, code: StatusCode::Active }, &[])?;
+                        send(
+                            conn,
+                            &Message::Status {
+                                display_id: s.display.id,
+                                code: StatusCode::Active,
+                            },
+                            &[],
+                        )?;
                     }
                 }
                 Ok(()) => {}
@@ -511,7 +568,14 @@ fn session_loop(
                     paused = true;
                     log::info!("capture service: pausing pid {}: {}", peer.pid, deny);
                     let id = stream.as_ref().map(|s| s.display.id).unwrap_or(0);
-                    send(conn, &Message::Status { display_id: id, code: StatusCode::Paused }, &[])?;
+                    send(
+                        conn,
+                        &Message::Status {
+                            display_id: id,
+                            code: StatusCode::Paused,
+                        },
+                        &[],
+                    )?;
                 }
                 Err(_) => {}
             }
@@ -527,7 +591,14 @@ fn session_loop(
                     match displays.iter().find(|d| d.id == s.display.id) {
                         Some(d) => s.display = d.clone(),
                         None => {
-                            send(conn, &Message::Status { display_id: s.display.id, code: StatusCode::Gone }, &[])?;
+                            send(
+                                conn,
+                                &Message::Status {
+                                    display_id: s.display.id,
+                                    code: StatusCode::Gone,
+                                },
+                                &[],
+                            )?;
                             stream = None;
                         }
                     }
@@ -548,7 +619,11 @@ fn session_loop(
                 match source.wait_vblank(&s.display) {
                     Ok(()) => now = Instant::now(),
                     Err(e) => {
-                        log::debug!("capture service: no vblank on {} ({}); pacing by clock", s.display.name, e);
+                        log::debug!(
+                            "capture service: no vblank on {} ({}); pacing by clock",
+                            s.display.name,
+                            e
+                        );
                         s.vblank = false;
                         s.vblank_retry = now + VBLANK_RETRY;
                     }
@@ -558,7 +633,11 @@ fn session_loop(
         // The client's frame-rate cap. Vblanks jitter, so allow a little
         // slack; the average still stays at the cap (`next_due` advances by
         // one interval per frame sent).
-        let slack = if s.vblank { (s.interval / 4).min(Duration::from_millis(2)) } else { Duration::ZERO };
+        let slack = if s.vblank {
+            (s.interval / 4).min(Duration::from_millis(2))
+        } else {
+            Duration::ZERO
+        };
         if now + slack < s.next_due {
             continue;
         }
@@ -579,12 +658,14 @@ fn session_loop(
             advance(s);
         }
         // Credits: frames the client has not acknowledged yet.
-        s.in_flight.retain(|(_, at)| now.duration_since(*at) < opts.ack_timeout);
+        s.in_flight
+            .retain(|(_, at)| now.duration_since(*at) < opts.ack_timeout);
         if s.in_flight.len() < s.max_in_flight {
             match source.grab(&s.display) {
                 Ok(Grab::Frame { fb, crop: _ })
                     if s.last_picture == Some(picture_key(&fb))
-                        && s.last_sent.is_some_and(|t| now.duration_since(t) < KEEPALIVE) =>
+                        && s.last_sent
+                            .is_some_and(|t| now.duration_since(t) < KEEPALIVE) =>
                 {
                     // Same picture as last sent: nothing to encode.
                     grab_errors = 0;
@@ -615,7 +696,14 @@ fn session_loop(
                     };
                     let raw: Vec<RawFd> = fb.fds.iter().map(|f| f.as_raw_fd()).collect();
                     if s.status.is_some_and(|st| st != StatusCode::Active) {
-                        send(conn, &Message::Status { display_id: s.display.id, code: StatusCode::Active }, &[])?;
+                        send(
+                            conn,
+                            &Message::Status {
+                                display_id: s.display.id,
+                                code: StatusCode::Active,
+                            },
+                            &[],
+                        )?;
                     }
                     s.status = Some(StatusCode::Active);
                     let sent = send(conn, &Message::Frame(frame), &raw);
@@ -629,11 +717,25 @@ fn session_loop(
                     s.last_picture = None;
                     if s.status != Some(StatusCode::NoFramebuffer) {
                         s.status = Some(StatusCode::NoFramebuffer);
-                        send(conn, &Message::Status { display_id: s.display.id, code: StatusCode::NoFramebuffer }, &[])?;
+                        send(
+                            conn,
+                            &Message::Status {
+                                display_id: s.display.id,
+                                code: StatusCode::NoFramebuffer,
+                            },
+                            &[],
+                        )?;
                     }
                 }
                 Ok(Grab::Gone) => {
-                    send(conn, &Message::Status { display_id: s.display.id, code: StatusCode::Gone }, &[])?;
+                    send(
+                        conn,
+                        &Message::Status {
+                            display_id: s.display.id,
+                            code: StatusCode::Gone,
+                        },
+                        &[],
+                    )?;
                     stream = None;
                     next_rescan = now;
                     continue;
@@ -641,7 +743,12 @@ fn session_loop(
                 Err(e) => {
                     grab_errors += 1;
                     if grab_errors == 1 || grab_errors.is_multiple_of(600) {
-                        log::warn!("capture service: grab {} failed ({}x): {}", s.display.name, grab_errors, e);
+                        log::warn!(
+                            "capture service: grab {} failed ({}x): {}",
+                            s.display.name,
+                            grab_errors,
+                            e
+                        );
                     }
                 }
             }
@@ -689,7 +796,9 @@ fn update_cursor(
     let state = source.cursor_state(display);
     if let Some(st) = &state {
         let reread = opts.cursor_reread.max(track.read_cost * 20);
-        let stale = track.last_read.is_none_or(|t| now.duration_since(t) >= reread);
+        let stale = track
+            .last_read
+            .is_none_or(|t| now.duration_since(t) >= reread);
         if track.pending_since.is_none() && (st.fb_id != track.requested_fb || stale) {
             if track.worker.is_none() {
                 track.worker = CursorWorker::spawn();
@@ -733,7 +842,9 @@ fn update_cursor(
     }
     let empty = track.picture.as_ref().is_some_and(|p| p.width == 0);
     let visible = state.is_some() && !empty;
-    let (x, y, hx, hy) = state.as_ref().map_or((0, 0, 0, 0), |s| (s.x, s.y, s.hot_x, s.hot_y));
+    let (x, y, hx, hy) = state
+        .as_ref()
+        .map_or((0, 0, 0, 0), |s| (s.x, s.y, s.hot_x, s.hot_y));
     let key = (visible, x, y, hx, hy, track.generation);
     if track.last_sent == Some(key) {
         return Ok(());
@@ -802,7 +913,9 @@ where
     let mut workers: Vec<std::thread::JoinHandle<()>> = Vec::new();
     while !stop.load(Ordering::Relaxed) {
         workers.retain(|h| !h.is_finished());
-        let Some(conn) = listener.accept(Some(Duration::from_millis(250)))? else { continue };
+        let Some(conn) = listener.accept(Some(Duration::from_millis(250)))? else {
+            continue;
+        };
         let _ = conn.set_send_timeout(Duration::from_millis(200));
         // Admit before counting: the socket is open to every local user, so
         // only admitted clients may hold one of the `max_clients` slots.
@@ -816,22 +929,34 @@ where
             }
         };
         let took_slot = active
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < max_clients).then_some(n + 1))
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < max_clients).then_some(n + 1)
+            })
             .is_ok();
         if !took_slot {
-            let busy = Message::Error { code: ErrorCode::Busy, message: "too many clients".into() };
+            let busy = Message::Error {
+                code: ErrorCode::Busy,
+                message: "too many clients".into(),
+            };
             say_goodbye(conn, busy, BUSY_LINGER, &lingering);
             continue;
         }
         let session_active = active.clone();
-        let (make_source, authorizer, opts, stop, active) =
-            (make_source.clone(), authorizer.clone(), opts.clone(), stop.clone(), active.clone());
-        let spawned = std::thread::Builder::new().name("lunaris-capsvc".into()).spawn(move || {
-            let mut source = make_source();
-            let end = run_admitted(&conn, peer, &mut source, authorizer.as_ref(), &opts, &stop);
-            log::debug!("capture service: session ended: {:?}", end);
-            active.fetch_sub(1, Ordering::SeqCst);
-        });
+        let (make_source, authorizer, opts, stop, active) = (
+            make_source.clone(),
+            authorizer.clone(),
+            opts.clone(),
+            stop.clone(),
+            active.clone(),
+        );
+        let spawned = std::thread::Builder::new()
+            .name("lunaris-capsvc".into())
+            .spawn(move || {
+                let mut source = make_source();
+                let end = run_admitted(&conn, peer, &mut source, authorizer.as_ref(), &opts, &stop);
+                log::debug!("capture service: session ended: {:?}", end);
+                active.fetch_sub(1, Ordering::SeqCst);
+            });
         match spawned {
             Ok(h) => workers.push(h),
             Err(e) => {
@@ -854,16 +979,20 @@ fn say_goodbye(conn: Conn, msg: Message, linger: Duration, lingering: &Arc<Atomi
     // A fresh connection has room for one message: this does not block.
     let _ = conn.send(&msg, &[]);
     let reserved = lingering
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < MAX_LINGERING).then_some(n + 1))
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+            (n < MAX_LINGERING).then_some(n + 1)
+        })
         .is_ok();
     if !reserved {
         return;
     }
     let count = lingering.clone();
-    let spawned = std::thread::Builder::new().name("lunaris-capsvc-bye".into()).spawn(move || {
-        conn.drain(linger);
-        count.fetch_sub(1, Ordering::SeqCst);
-    });
+    let spawned = std::thread::Builder::new()
+        .name("lunaris-capsvc-bye".into())
+        .spawn(move || {
+            conn.drain(linger);
+            count.fetch_sub(1, Ordering::SeqCst);
+        });
     if spawned.is_err() {
         lingering.fetch_sub(1, Ordering::SeqCst);
     }
@@ -935,15 +1064,28 @@ pub fn serve(cfg: ServiceConfig) -> Result<(), MediaError> {
             d.width,
             d.height,
             d.refresh_mhz as f64 / 1000.0,
-            if d.flags & super::protocol::DISPLAY_ACTIVE != 0 { "" } else { " (off)" }
+            if d.flags & super::protocol::DISPLAY_ACTIVE != 0 {
+                ""
+            } else {
+                " (off)"
+            }
         );
     }
     drop(probe);
 
-    let authorizer: Arc<dyn Authorizer> =
-        Arc::new(SystemAuthorizer::new(cfg.allow_exes.clone(), cfg.allow_appimages.clone()));
-    serve_with(&listener, KmsSource::new, authorizer, SessionOptions::default(), cfg.max_clients.max(1), stop)
-        .map_err(|e| MediaError::CaptureError(e.to_string()))?;
+    let authorizer: Arc<dyn Authorizer> = Arc::new(SystemAuthorizer::new(
+        cfg.allow_exes.clone(),
+        cfg.allow_appimages.clone(),
+    ));
+    serve_with(
+        &listener,
+        KmsSource::new,
+        authorizer,
+        SessionOptions::default(),
+        cfg.max_clients.max(1),
+        stop,
+    )
+    .map_err(|e| MediaError::CaptureError(e.to_string()))?;
     log::info!("capture service: stopped");
     Ok(())
 }

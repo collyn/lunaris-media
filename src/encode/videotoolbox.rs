@@ -28,7 +28,9 @@ use core_foundation::string::{CFString, CFStringRef};
 use super::{EncoderConfig, VideoEncoder, KEYFRAME_INTERVAL_ON_DEMAND};
 use crate::capture::gpu_buffer::GpuBuffer;
 use crate::error::MediaError;
-use crate::types::{EncodedVideoFrame, EncoderInfo, FrameType, HwAccelType, PixelFormat, VideoCodec};
+use crate::types::{
+    EncodedVideoFrame, EncoderInfo, FrameType, HwAccelType, PixelFormat, VideoCodec,
+};
 
 type OSStatus = i32;
 type SessionRef = *mut c_void;
@@ -43,9 +45,19 @@ struct CMTime {
 }
 
 impl CMTime {
-    const INVALID: CMTime = CMTime { value: 0, timescale: 0, flags: 0, epoch: 0 };
+    const INVALID: CMTime = CMTime {
+        value: 0,
+        timescale: 0,
+        flags: 0,
+        epoch: 0,
+    };
     fn micros(us: u64) -> CMTime {
-        CMTime { value: us as i64, timescale: 1_000_000, flags: 1, epoch: 0 }
+        CMTime {
+            value: us as i64,
+            timescale: 1_000_000,
+            flags: 1,
+            epoch: 0,
+        }
     }
 }
 
@@ -111,7 +123,12 @@ extern "C" {
     fn CMSampleBufferGetFormatDescription(sbuf: *mut c_void) -> *mut c_void;
     fn CMSampleBufferGetSampleAttachmentsArray(sbuf: *mut c_void, create: u8) -> CFArrayRef;
     fn CMBlockBufferGetDataLength(bbuf: *mut c_void) -> usize;
-    fn CMBlockBufferCopyDataBytes(bbuf: *mut c_void, offset: usize, length: usize, dest: *mut c_void) -> OSStatus;
+    fn CMBlockBufferCopyDataBytes(
+        bbuf: *mut c_void,
+        offset: usize,
+        length: usize,
+        dest: *mut c_void,
+    ) -> OSStatus;
     fn CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
         desc: *mut c_void,
         index: usize,
@@ -176,18 +193,36 @@ struct Outputs {
     done: u64,
 }
 
-extern "C" fn on_output(refcon: *mut c_void, _frame: *mut c_void, status: OSStatus, _flags: u32, sample: *mut c_void) {
+extern "C" fn on_output(
+    refcon: *mut c_void,
+    _frame: *mut c_void,
+    status: OSStatus,
+    _flags: u32,
+    sample: *mut c_void,
+) {
     // SAFETY: refcon is the `Shared` the encoder keeps alive (an Arc whose
     // raw pointer it holds) until the session is invalidated.
     let shared = unsafe { &*(refcon as *const Shared) };
     let output = if status != 0 || sample.is_null() {
         // A dropped frame (no sample) is not an error by itself.
-        Output { status, data: Vec::new(), key: false }
+        Output {
+            status,
+            data: Vec::new(),
+            key: false,
+        }
     } else {
         // SAFETY: a valid CMSampleBuffer for the duration of the callback.
         match unsafe { annex_b(shared.codec, sample) } {
-            Some((data, key)) => Output { status: 0, data, key },
-            None => Output { status: -1, data: Vec::new(), key: false },
+            Some((data, key)) => Output {
+                status: 0,
+                data,
+                key,
+            },
+            None => Output {
+                status: -1,
+                data: Vec::new(),
+                key: false,
+            },
         }
     };
     if let Ok(mut out) = shared.out.lock() {
@@ -205,7 +240,8 @@ unsafe fn annex_b(codec: VideoCodec, sample: *mut c_void) -> Option<(Vec<u8>, bo
             true
         } else {
             let dict = CFArrayGetValueAtIndex(attachments, 0) as CFDictionaryRef;
-            let not_sync = CFDictionaryGetValue(dict, kCMSampleAttachmentKey_NotSync as *const c_void);
+            let not_sync =
+                CFDictionaryGetValue(dict, kCMSampleAttachmentKey_NotSync as *const c_void);
             not_sync.is_null() || !bool::from(CFBoolean::wrap_under_get_rule(not_sync as _))
         }
     };
@@ -220,8 +256,14 @@ unsafe fn annex_b(codec: VideoCodec, sample: *mut c_void) -> Option<(Vec<u8>, bo
     }
 
     let desc = CMSampleBufferGetFormatDescription(sample);
-    type GetParameterSet =
-        unsafe extern "C" fn(*mut c_void, usize, *mut *const u8, *mut usize, *mut usize, *mut i32) -> OSStatus;
+    type GetParameterSet = unsafe extern "C" fn(
+        *mut c_void,
+        usize,
+        *mut *const u8,
+        *mut usize,
+        *mut usize,
+        *mut i32,
+    ) -> OSStatus;
     let get: GetParameterSet = match codec {
         VideoCodec::H265 => CMVideoFormatDescriptionGetHEVCParameterSetAtIndex,
         _ => CMVideoFormatDescriptionGetH264ParameterSetAtIndex,
@@ -233,7 +275,9 @@ unsafe fn annex_b(codec: VideoCodec, sample: *mut c_void) -> Option<(Vec<u8>, bo
         let (mut p, mut n) = (ptr::null(), 0usize);
         if get(desc, 0, &mut p, &mut n, &mut count, &mut header_len) == 0 && key {
             for i in 0..count {
-                if get(desc, i, &mut p, &mut n, ptr::null_mut(), ptr::null_mut()) == 0 && !p.is_null() {
+                if get(desc, i, &mut p, &mut n, ptr::null_mut(), ptr::null_mut()) == 0
+                    && !p.is_null()
+                {
                     out.extend_from_slice(&[0, 0, 0, 1]);
                     out.extend_from_slice(std::slice::from_raw_parts(p, n));
                 }
@@ -310,14 +354,28 @@ impl VideoToolboxEncoder {
 
     /// The session with low-latency rate control (Apple silicon), else
     /// without (Intel / AMD refuse it).
-    fn create_session(&mut self, config: &EncoderConfig, codec_type: u32) -> Result<(), MediaError> {
-        let shared = Arc::new(Shared { codec: config.codec, out: Mutex::new(Outputs::default()), ready: Condvar::new() });
+    fn create_session(
+        &mut self,
+        config: &EncoderConfig,
+        codec_type: u32,
+    ) -> Result<(), MediaError> {
+        let shared = Arc::new(Shared {
+            codec: config.codec,
+            out: Mutex::new(Outputs::default()),
+            ready: Condvar::new(),
+        });
         // SAFETY: the framework's key constants.
         let (hw_enable, hw_require, low_latency) = unsafe {
             (
-                CFString::wrap_under_get_rule(kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder),
-                CFString::wrap_under_get_rule(kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder),
-                CFString::wrap_under_get_rule(kVTVideoEncoderSpecification_EnableLowLatencyRateControl),
+                CFString::wrap_under_get_rule(
+                    kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder,
+                ),
+                CFString::wrap_under_get_rule(
+                    kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder,
+                ),
+                CFString::wrap_under_get_rule(
+                    kVTVideoEncoderSpecification_EnableLowLatencyRateControl,
+                ),
             )
         };
         let yes = CFBoolean::true_value().as_CFType();
@@ -334,7 +392,10 @@ impl VideoToolboxEncoder {
             (hw_require.as_CFType(), yes.clone()),
         ]));
         if !config.hardware_only {
-            attempts.push(CFDictionary::from_CFType_pairs(&[(hw_enable.as_CFType(), yes.clone())]));
+            attempts.push(CFDictionary::from_CFType_pairs(&[(
+                hw_enable.as_CFType(),
+                yes.clone(),
+            )]));
         }
         let mut last = 0;
         for (i, spec) in attempts.iter().enumerate() {
@@ -358,7 +419,11 @@ impl VideoToolboxEncoder {
             if status == 0 && !session.is_null() {
                 log::info!(
                     "VideoToolbox session: {} {}x{}{}",
-                    if config.codec == VideoCodec::H265 { "HEVC" } else { "H.264" },
+                    if config.codec == VideoCodec::H265 {
+                        "HEVC"
+                    } else {
+                        "H.264"
+                    },
                     config.width,
                     config.height,
                     match (config.low_latency, i) {
@@ -373,7 +438,9 @@ impl VideoToolboxEncoder {
             }
             last = status;
         }
-        Err(MediaError::EncoderInitFailed(format!("VideoToolbox session creation failed (OSStatus {last})")))
+        Err(MediaError::EncoderInitFailed(format!(
+            "VideoToolbox session creation failed (OSStatus {last})"
+        )))
     }
 
     fn apply_bitrate(&self, kbps: u32) {
@@ -391,17 +458,34 @@ impl VideoToolboxEncoder {
                 CFNumber::from(bps / 8).as_CFType(),
                 CFNumber::from(1i32).as_CFType(),
             ]);
-            self.set(kVTCompressionPropertyKey_DataRateLimits, &limits.as_CFType(), "DataRateLimits");
+            self.set(
+                kVTCompressionPropertyKey_DataRateLimits,
+                &limits.as_CFType(),
+                "DataRateLimits",
+            );
         }
     }
 
     /// A pixel buffer holding a BGRA frame from memory.
-    fn stage_bgra(&mut self, data: &[u8], stride: usize, width: u32, height: u32) -> Result<*mut c_void, MediaError> {
+    fn stage_bgra(
+        &mut self,
+        data: &[u8],
+        stride: usize,
+        width: u32,
+        height: u32,
+    ) -> Result<*mut c_void, MediaError> {
         // SAFETY: CoreVideo calls on a buffer this encoder owns.
         unsafe {
             if self.staging.is_null() {
                 let mut pb = ptr::null_mut();
-                let status = CVPixelBufferCreate(ptr::null(), width as usize, height as usize, PIXEL_BGRA, ptr::null(), &mut pb);
+                let status = CVPixelBufferCreate(
+                    ptr::null(),
+                    width as usize,
+                    height as usize,
+                    PIXEL_BGRA,
+                    ptr::null(),
+                    &mut pb,
+                );
                 if status != 0 || pb.is_null() {
                     return Err(status_err("pixel buffer creation", status));
                 }
@@ -409,7 +493,9 @@ impl VideoToolboxEncoder {
             }
             let pb = self.staging;
             if CVPixelBufferLockBaseAddress(pb, 0) != 0 {
-                return Err(MediaError::EncodeError("cannot lock the pixel buffer".into()));
+                return Err(MediaError::EncodeError(
+                    "cannot lock the pixel buffer".into(),
+                ));
             }
             let base = CVPixelBufferGetBaseAddress(pb) as *mut u8;
             let row = CVPixelBufferGetBytesPerRow(pb);
@@ -426,13 +512,21 @@ impl VideoToolboxEncoder {
     }
 
     fn take_outputs(&self, pts_us: u64) -> Result<Vec<EncodedVideoFrame>, MediaError> {
-        let Some(shared) = self.shared.as_ref() else { return Ok(vec![]) };
+        let Some(shared) = self.shared.as_ref() else {
+            return Ok(vec![]);
+        };
         let mut frames = Vec::new();
         let duration = 1_000_000 / self.fps.max(1) as u64;
-        let mut out = shared.out.lock().map_err(|_| MediaError::EncodeError("poisoned".into()))?;
+        let mut out = shared
+            .out
+            .lock()
+            .map_err(|_| MediaError::EncodeError("poisoned".into()))?;
         while let Some(o) = out.queue.pop_front() {
             if o.status != 0 {
-                log::warn!("VideoToolbox could not encode a frame (OSStatus {})", o.status);
+                log::warn!(
+                    "VideoToolbox could not encode a frame (OSStatus {})",
+                    o.status
+                );
                 continue;
             }
             if o.data.is_empty() {
@@ -440,7 +534,11 @@ impl VideoToolboxEncoder {
             }
             frames.push(EncodedVideoFrame {
                 data: o.data,
-                frame_type: if o.key { FrameType::Key } else { FrameType::Inter },
+                frame_type: if o.key {
+                    FrameType::Key
+                } else {
+                    FrameType::Inter
+                },
                 pts: pts_us,
                 duration,
                 codec: self.codec,
@@ -463,11 +561,15 @@ impl VideoEncoder for VideoToolboxEncoder {
             VideoCodec::H264 => CODEC_H264,
             VideoCodec::H265 => CODEC_HEVC,
             other => {
-                return Err(MediaError::EncoderInitFailed(format!("VideoToolbox here makes H.264 and HEVC, not {other:?}")))
+                return Err(MediaError::EncoderInitFailed(format!(
+                    "VideoToolbox here makes H.264 and HEVC, not {other:?}"
+                )))
             }
         };
         if config.yuv444 {
-            return Err(MediaError::EncoderInitFailed("VideoToolbox: no 4:4:4 here".into()));
+            return Err(MediaError::EncoderInitFailed(
+                "VideoToolbox: no 4:4:4 here".into(),
+            ));
         }
         self.codec = config.codec;
         self.fps = config.fps.max(1);
@@ -481,9 +583,21 @@ impl VideoEncoder for VideoToolboxEncoder {
             let yes = CFBoolean::true_value().as_CFType();
             let no = CFBoolean::false_value().as_CFType();
             self.set(kVTCompressionPropertyKey_RealTime, &yes, "RealTime");
-            self.set(kVTCompressionPropertyKey_AllowFrameReordering, &no, "AllowFrameReordering");
-            self.set(kVTCompressionPropertyKey_MaxFrameDelayCount, &CFNumber::from(0i32).as_CFType(), "MaxFrameDelayCount");
-            self.set(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, &yes, "PrioritizeEncodingSpeedOverQuality");
+            self.set(
+                kVTCompressionPropertyKey_AllowFrameReordering,
+                &no,
+                "AllowFrameReordering",
+            );
+            self.set(
+                kVTCompressionPropertyKey_MaxFrameDelayCount,
+                &CFNumber::from(0i32).as_CFType(),
+                "MaxFrameDelayCount",
+            );
+            self.set(
+                kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality,
+                &yes,
+                "PrioritizeEncodingSpeedOverQuality",
+            );
             let profile = match config.codec {
                 // The SDP's 42e0xx (constrained baseline).
                 VideoCodec::H265 => kVTProfileLevel_HEVC_Main_AutoLevel,
@@ -504,7 +618,11 @@ impl VideoEncoder for VideoToolboxEncoder {
                 0 => (self.fps * 2) as i32,
                 n => n.min(i32::MAX as u32) as i32,
             };
-            self.set(kVTCompressionPropertyKey_MaxKeyFrameInterval, &CFNumber::from(interval).as_CFType(), "MaxKeyFrameInterval");
+            self.set(
+                kVTCompressionPropertyKey_MaxKeyFrameInterval,
+                &CFNumber::from(interval).as_CFType(),
+                "MaxKeyFrameInterval",
+            );
             // ScreenCaptureKit's 420v is BT.709, video range.
             let matrix = if config.colorspace.colorspace == crate::colorspace::Colorspace::Rec601 {
                 kCVImageBufferYCbCrMatrix_ITU_R_601_4
@@ -513,15 +631,21 @@ impl VideoEncoder for VideoToolboxEncoder {
             };
             self.set(
                 kVTCompressionPropertyKey_ColorPrimaries,
-                &CFString::wrap_under_get_rule(kCVImageBufferColorPrimaries_ITU_R_709_2).as_CFType(),
+                &CFString::wrap_under_get_rule(kCVImageBufferColorPrimaries_ITU_R_709_2)
+                    .as_CFType(),
                 "ColorPrimaries",
             );
             self.set(
                 kVTCompressionPropertyKey_TransferFunction,
-                &CFString::wrap_under_get_rule(kCVImageBufferTransferFunction_ITU_R_709_2).as_CFType(),
+                &CFString::wrap_under_get_rule(kCVImageBufferTransferFunction_ITU_R_709_2)
+                    .as_CFType(),
                 "TransferFunction",
             );
-            self.set(kVTCompressionPropertyKey_YCbCrMatrix, &CFString::wrap_under_get_rule(matrix).as_CFType(), "YCbCrMatrix");
+            self.set(
+                kVTCompressionPropertyKey_YCbCrMatrix,
+                &CFString::wrap_under_get_rule(matrix).as_CFType(),
+                "YCbCrMatrix",
+            );
         }
         self.apply_bitrate(config.bitrate_kbps);
         // SAFETY: a live session.
@@ -540,24 +664,41 @@ impl VideoEncoder for VideoToolboxEncoder {
         Ok(())
     }
 
-    fn encode(&mut self, buffer: &GpuBuffer, pts_us: u64) -> Result<Vec<EncodedVideoFrame>, MediaError> {
+    fn encode(
+        &mut self,
+        buffer: &GpuBuffer,
+        pts_us: u64,
+    ) -> Result<Vec<EncodedVideoFrame>, MediaError> {
         if self.session.is_null() {
-            return Err(MediaError::EncodeError("VideoToolbox encoder is not initialized".into()));
+            return Err(MediaError::EncodeError(
+                "VideoToolbox encoder is not initialized".into(),
+            ));
         }
         let image = match buffer {
             GpuBuffer::CVPixelBuffer { pixel_buffer } => *pixel_buffer,
-            GpuBuffer::CpuBuffer { data, stride, format: PixelFormat::BGRA, width, height, .. } => {
-                self.stage_bgra(data, *stride as usize, *width, *height)?
-            }
+            GpuBuffer::CpuBuffer {
+                data,
+                stride,
+                format: PixelFormat::BGRA,
+                width,
+                height,
+                ..
+            } => self.stage_bgra(data, *stride as usize, *width, *height)?,
             other => {
-                return Err(MediaError::EncodeError(format!("VideoToolbox cannot encode {other:?}")));
+                return Err(MediaError::EncodeError(format!(
+                    "VideoToolbox cannot encode {other:?}"
+                )));
             }
         };
         let pts = CMTime::micros(pts_us);
         let options = if self.force_keyframe {
             // SAFETY: the framework's key constant.
-            let key = unsafe { CFString::wrap_under_get_rule(kVTEncodeFrameOptionKey_ForceKeyFrame) };
-            Some(CFDictionary::from_CFType_pairs(&[(key.as_CFType(), CFBoolean::true_value().as_CFType())]))
+            let key =
+                unsafe { CFString::wrap_under_get_rule(kVTEncodeFrameOptionKey_ForceKeyFrame) };
+            Some(CFDictionary::from_CFType_pairs(&[(
+                key.as_CFType(),
+                CFBoolean::true_value().as_CFType(),
+            )]))
         } else {
             None
         };
@@ -569,7 +710,9 @@ impl VideoEncoder for VideoToolboxEncoder {
                 image,
                 pts,
                 CMTime::INVALID,
-                options.as_ref().map_or(ptr::null(), |o| o.as_concrete_TypeRef()),
+                options
+                    .as_ref()
+                    .map_or(ptr::null(), |o| o.as_concrete_TypeRef()),
                 ptr::null_mut(),
                 ptr::null_mut(),
             );
@@ -592,13 +735,18 @@ impl VideoEncoder for VideoToolboxEncoder {
             }
         } else if let Some(shared) = self.shared.as_ref() {
             let limit = Duration::from_millis(100);
-            let out = shared.out.lock().map_err(|_| MediaError::EncodeError("poisoned".into()))?;
+            let out = shared
+                .out
+                .lock()
+                .map_err(|_| MediaError::EncodeError("poisoned".into()))?;
             let (_out, timeout) = shared
                 .ready
                 .wait_timeout_while(out, limit, |o| o.done < self.submitted)
                 .map_err(|_| MediaError::EncodeError("poisoned".into()))?;
             if timeout.timed_out() {
-                log::debug!("VideoToolbox: frame not out after {limit:?}; it goes with a later one");
+                log::debug!(
+                    "VideoToolbox: frame not out after {limit:?}; it goes with a later one"
+                );
             }
         }
         self.take_outputs(pts_us)

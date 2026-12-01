@@ -48,9 +48,9 @@ const MFX_IMPL_HARDWARE4: i32 = 0x04;
 const MFX_IOPATTERN_IN_VIDEO_MEMORY: i32 = 0x01;
 
 // Codec IDs
-const MFX_CODEC_AVC: i32 = 4_097;   // 0x1001
+const MFX_CODEC_AVC: i32 = 4_097; // 0x1001
 const MFX_CODEC_HEVC: i32 = 20_976; // 0x5200
-const MFX_CODEC_AV1: i32 = 25_601;  // 0x6401
+const MFX_CODEC_AV1: i32 = 25_601; // 0x6401
 
 // Rate control
 const MFX_RATECONTROL_CBR: i16 = 2;
@@ -65,8 +65,8 @@ const MFX_HANDLE_D3D11_DEVICE: i32 = 4;
 
 // ExtBuffer
 const MFX_EXTBUFF_VIDEO_SIGNAL_INFO: u32 = 17; // 0x11
-const MFX_EXTBUFF_CODING_OPTION: u32 = 12;     // 0x0C
-const MFX_EXTBUFF_CODING_OPTION2: u32 = 19;    // 0x13
+const MFX_EXTBUFF_CODING_OPTION: u32 = 12; // 0x0C
+const MFX_EXTBUFF_CODING_OPTION2: u32 = 19; // 0x13
 
 // ─── oneVPL repr(C) structs ──────────────────────────────────────────────────
 
@@ -267,16 +267,13 @@ type MfxInitFn = unsafe extern "C" fn(i32, *mut MfxVersion, *mut MfxSession) -> 
 type MfxCloseFn = unsafe extern "C" fn(MfxSession) -> MfxStatus;
 type MfxLoadFn = unsafe extern "C" fn() -> *mut c_void;
 type MfxUnloadFn = unsafe extern "C" fn(*mut c_void) -> MfxStatus;
-type MfxCreateSessionFn =
-    unsafe extern "C" fn(*mut c_void, u32, *mut MfxSession) -> MfxStatus;
+type MfxCreateSessionFn = unsafe extern "C" fn(*mut c_void, u32, *mut MfxSession) -> MfxStatus;
 type MfxEnumImplementationsFn =
     unsafe extern "C" fn(*mut c_void, u32, *mut c_void, *mut *mut c_void) -> MfxStatus;
-type MfxVideoCORESetHandleFn =
-    unsafe extern "C" fn(MfxSession, i32, *mut c_void) -> MfxStatus;
+type MfxVideoCORESetHandleFn = unsafe extern "C" fn(MfxSession, i32, *mut c_void) -> MfxStatus;
 type MfxVideoENCODEQueryFn =
     unsafe extern "C" fn(MfxSession, *mut MfxVideoParam, *mut MfxVideoParam) -> MfxStatus;
-type MfxVideoENCODEInitFn =
-    unsafe extern "C" fn(MfxSession, *mut MfxVideoParam) -> MfxStatus;
+type MfxVideoENCODEInitFn = unsafe extern "C" fn(MfxSession, *mut MfxVideoParam) -> MfxStatus;
 type MfxVideoENCODECloseFn = unsafe extern "C" fn(MfxSession) -> MfxStatus;
 type MfxVideoENCODEEncodeFrameAsyncFn = unsafe extern "C" fn(
     MfxSession,
@@ -287,12 +284,17 @@ type MfxVideoENCODEEncodeFrameAsyncFn = unsafe extern "C" fn(
 ) -> MfxStatus;
 type MfxVideoENCODEGetVideoParamFn =
     unsafe extern "C" fn(MfxSession, *mut MfxVideoParam) -> MfxStatus;
-type MfxVideoCORESyncOperationFn =
-    unsafe extern "C" fn(MfxSession, u64, u32) -> MfxStatus;
-type MfxFrameAllocatorAllocFn =
-    unsafe extern "C" fn(MfxFrameAllocator, *mut MfxFrameAllocRequest, *mut MfxFrameAllocResponse) -> MfxStatus;
-type MfxFrameAllocatorLockFn =
-    unsafe extern "C" fn(MfxFrameAllocator, *mut MfxFrameAllocResponse, *mut MfxFrameSurface1) -> MfxStatus;
+type MfxVideoCORESyncOperationFn = unsafe extern "C" fn(MfxSession, u64, u32) -> MfxStatus;
+type MfxFrameAllocatorAllocFn = unsafe extern "C" fn(
+    MfxFrameAllocator,
+    *mut MfxFrameAllocRequest,
+    *mut MfxFrameAllocResponse,
+) -> MfxStatus;
+type MfxFrameAllocatorLockFn = unsafe extern "C" fn(
+    MfxFrameAllocator,
+    *mut MfxFrameAllocResponse,
+    *mut MfxFrameSurface1,
+) -> MfxStatus;
 type MfxFrameAllocatorFreeFn =
     unsafe extern "C" fn(MfxFrameAllocator, *mut MfxFrameAllocResponse) -> MfxStatus;
 
@@ -596,18 +598,11 @@ impl WindowsQsvEncoder {
         params.mfx.num_ref_frame = 1;
         params.iopattern = MFX_IOPATTERN_IN_VIDEO_MEMORY;
 
-        let query_fn = self
-            .api
-            .functions
-            .mfx_video_encode_query
-            .ok_or_else(|| {
-                MediaError::EncoderInitFailed("MFXVideoENCODE_Query not found".into())
-            })?;
-        let init_fn = self
-            .api
-            .functions
-            .mfx_video_encode_init
-            .ok_or_else(|| {
+        let query_fn = self.api.functions.mfx_video_encode_query.ok_or_else(|| {
+            MediaError::EncoderInitFailed("MFXVideoENCODE_Query not found".into())
+        })?;
+        let init_fn =
+            self.api.functions.mfx_video_encode_init.ok_or_else(|| {
                 MediaError::EncoderInitFailed("MFXVideoENCODE_Init not found".into())
             })?;
 
@@ -743,11 +738,8 @@ impl WindowsQsvEncoder {
         // not write the requested colour description yet (Phase 3). Measured
         // on AMF (RX 6600 XT): its H.264 stream decodes as BT.709 limited, so
         // converting to anything else shows wrong colours.
-        let colorspace = crate::colorspace::from_client_config(
-            crate::types::DEFAULT_ENCODER_CSC_MODE,
-            0,
-            false,
-        );
+        let colorspace =
+            crate::colorspace::from_client_config(crate::types::DEFAULT_ENCODER_CSC_MODE, 0, false);
         super::set_video_processor_colorspace(&video_context, &processor, &colorspace);
         self.video_device = Some(video_device);
         self.video_context = Some(video_context);
@@ -880,7 +872,8 @@ impl WindowsQsvEncoder {
         bs.data_length = 0;
 
         let mut sync_point: u16 = 0;
-        let status = unsafe { encode_fn(self.session, ctrl_ptr, surface, &mut bs, &mut sync_point) };
+        let status =
+            unsafe { encode_fn(self.session, ctrl_ptr, surface, &mut bs, &mut sync_point) };
 
         if status == MFX_ERR_MORE_DATA {
             return Ok(vec![]);
@@ -910,9 +903,10 @@ impl WindowsQsvEncoder {
             return Ok(vec![]);
         }
 
-        let data = &self.bitstream[bs.data_offset as usize..(bs.data_offset + bs.data_length) as usize];
-        let is_key = (bs.frame_type & MFX_FRAMETYPE_IDR) != 0
-            || (bs.frame_type & MFX_FRAMETYPE_I) != 0;
+        let data =
+            &self.bitstream[bs.data_offset as usize..(bs.data_offset + bs.data_length) as usize];
+        let is_key =
+            (bs.frame_type & MFX_FRAMETYPE_IDR) != 0 || (bs.frame_type & MFX_FRAMETYPE_I) != 0;
 
         let encoded = EncodedVideoFrame {
             data: data.to_vec(),
@@ -925,7 +919,13 @@ impl WindowsQsvEncoder {
             duration: self
                 .config
                 .as_ref()
-                .map(|c| if c.fps > 0 { 1_000_000 / c.fps as u64 } else { 0 })
+                .map(|c| {
+                    if c.fps > 0 {
+                        1_000_000 / c.fps as u64
+                    } else {
+                        0
+                    }
+                })
                 .unwrap_or(0),
             codec: self.codec,
         };

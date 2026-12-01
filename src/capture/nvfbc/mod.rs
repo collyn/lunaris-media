@@ -4,14 +4,14 @@
 
 #![allow(dead_code, unused_imports)]
 
-pub mod sys;
 mod common;
 pub mod cuda;
 mod error;
+pub mod sys;
 pub mod system;
 mod types;
 
-pub use types::*;
-pub use error::Error;
 pub use cuda::CudaCapturer;
+pub use error::Error;
 pub use system::SystemCapturer;
+pub use types::*;

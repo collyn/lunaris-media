@@ -32,11 +32,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         match capture.next_frame().await {
             Ok(frame) => {
                 let (data, w, h, fmt) = match &frame.buffer {
-                    GpuBuffer::CpuBuffer { data, width, height, format, .. } => {
-                        (data, *width, *height, format)
-                    }
+                    GpuBuffer::CpuBuffer {
+                        data,
+                        width,
+                        height,
+                        format,
+                        ..
+                    } => (data, *width, *height, format),
                     other => {
-                        println!("  Frame {}: non-CPU buffer type: {:?}", i + 1, std::mem::discriminant(other));
+                        println!(
+                            "  Frame {}: non-CPU buffer type: {:?}",
+                            i + 1,
+                            std::mem::discriminant(other)
+                        );
                         continue;
                     }
                 };
@@ -45,7 +53,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let total = data.len();
                 println!(
                     "  Frame {}: {}x{} format={:?} bytes={} non_zero={} ({:.1}%)",
-                    i + 1, w, h, fmt, total, non_zero,
+                    i + 1,
+                    w,
+                    h,
+                    fmt,
+                    total,
+                    non_zero,
                     non_zero as f64 / total as f64 * 100.0
                 );
 
@@ -68,7 +81,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let raw_path = "/tmp/lunaris_test_frame.bgra";
                     std::fs::write(raw_path, data)?;
                     println!("  → Saved raw BGRA to {}", raw_path);
-                    println!("    View with: ffplay -f rawvideo -pixel_format bgra -video_size {}x{} {}", w, h, raw_path);
+                    println!(
+                        "    View with: ffplay -f rawvideo -pixel_format bgra -video_size {}x{} {}",
+                        w, h, raw_path
+                    );
                 }
             }
             Err(e) => {

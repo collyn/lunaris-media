@@ -12,8 +12,12 @@ use std::time::{Duration, Instant};
 use super::auth::{Deny, PeerFacts};
 use super::client::{ClientError, DrmServiceCapture, ServiceClient};
 use super::kms::{CursorPicture, CursorPlaneState, ExportedFb, FbLayout, Grab};
-use super::producer::{run_session, serve_with, Authorizer, FrameSource, SessionEnd, SessionOptions};
-use super::protocol::{ErrorCode, Message, StatusCode, WireDisplay, WirePlane, DISPLAY_ACTIVE, PROTOCOL_VERSION};
+use super::producer::{
+    run_session, serve_with, Authorizer, FrameSource, SessionEnd, SessionOptions,
+};
+use super::protocol::{
+    ErrorCode, Message, StatusCode, WireDisplay, WirePlane, DISPLAY_ACTIVE, PROTOCOL_VERSION,
+};
 use super::transport::{open_fds_matching, Conn, Listener};
 use crate::capture::gpu_buffer::GpuBuffer;
 use crate::capture::ScreenCapture;
@@ -66,7 +70,14 @@ impl FakeSource {
         FakeSource(Arc::new(Mutex::new(FakeState {
             displays: vec![display(1, "DP-1"), display(2, "HDMI-A-1")],
             screen: Screen::On,
-            cursor: Some(CursorPlaneState { plane_id: 9, fb_id: 500, x: 10, y: 5, hot_x: 0, hot_y: 0 }),
+            cursor: Some(CursorPlaneState {
+                plane_id: 9,
+                fb_id: 500,
+                x: 10,
+                y: 5,
+                hot_x: 0,
+                hot_y: 0,
+            }),
             cursor_reads: 0,
             cursor_read_delay: Duration::ZERO,
             vblank: None,
@@ -116,7 +127,11 @@ impl FrameSource for FakeSource {
                         buffer_id: super::kms::fd_inode(&fd),
                         fb_id: st.fixed_fb.unwrap_or(0),
                         fds: vec![fd],
-                        planes: vec![WirePlane { fd_index: 0, offset: 0, stride }],
+                        planes: vec![WirePlane {
+                            fd_index: 0,
+                            offset: 0,
+                            stride,
+                        }],
                     },
                     crop: (0, 0, d.width, d.height),
                 }
@@ -145,7 +160,11 @@ impl FrameSource for FakeSource {
         // Picture depends on the framebuffer id only.
         Box::new(move || {
             std::thread::sleep(delay);
-            Some(CursorPicture { width: 2, height: 1, rgba: vec![fb_id as u8, 0, 0, 255, 0, 0, 0, 128] })
+            Some(CursorPicture {
+                width: 2,
+                height: 1,
+                rgba: vec![fb_id as u8, 0, 0, 255, 0, 0, 0, 128],
+            })
         })
     }
 }
@@ -159,16 +178,27 @@ struct FakeAuth {
 
 impl FakeAuth {
     fn new() -> Arc<Self> {
-        Arc::new(FakeAuth { admit: AtomicBool::new(true), active: AtomicBool::new(true), refuse_next: AtomicU32::new(0) })
+        Arc::new(FakeAuth {
+            admit: AtomicBool::new(true),
+            active: AtomicBool::new(true),
+            refuse_next: AtomicU32::new(0),
+        })
     }
 }
 
 impl Authorizer for FakeAuth {
     fn admit(&self, conn: &Conn) -> Result<PeerFacts, Deny> {
         let cred = conn.peer_cred().map_err(|_| Deny::ProcessGone)?;
-        let refuse = self.refuse_next.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
+        let refuse = self
+            .refuse_next
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
         if self.admit.load(Ordering::SeqCst) && !refuse {
-            Ok(PeerFacts { pid: cred.pid, uid: cred.uid, ..Default::default() })
+            Ok(PeerFacts {
+                pid: cred.pid,
+                uid: cred.uid,
+                ..Default::default()
+            })
         } else {
             Err(Deny::ExeNotAllowed)
         }
@@ -177,7 +207,10 @@ impl Authorizer for FakeAuth {
         if self.active.load(Ordering::SeqCst) {
             Ok(())
         } else {
-            Err(Deny::NotActiveUser { uid: 1000, active: 1001 })
+            Err(Deny::NotActiveUser {
+                uid: 1000,
+                active: 1001,
+            })
         }
     }
 }
@@ -209,11 +242,18 @@ impl Harness {
             let mut source = source;
             run_session(&server, &mut source, auth.as_ref(), &fast_opts(), &stop2)
         });
-        Harness { client, stop, thread: Some(thread) }
+        Harness {
+            client,
+            stop,
+            thread: Some(thread),
+        }
     }
 
     fn recv(&self) -> (Message, Vec<OwnedFd>) {
-        self.client.recv(Some(Duration::from_secs(2))).unwrap().expect("message expected")
+        self.client
+            .recv(Some(Duration::from_secs(2)))
+            .unwrap()
+            .expect("message expected")
     }
 
     /// Next message matching `pred`, skipping (and closing) others.
@@ -225,7 +265,9 @@ impl Harness {
                     return (m, fds);
                 }
                 if let Message::Frame(f) = &m {
-                    self.client.send(&Message::FrameAck { seq: f.seq }, &[]).unwrap();
+                    self.client
+                        .send(&Message::FrameAck { seq: f.seq }, &[])
+                        .unwrap();
                 }
             }
         }
@@ -233,8 +275,20 @@ impl Harness {
     }
 
     fn handshake(&self) -> Vec<WireDisplay> {
-        self.client.send(&Message::Hello { version: PROTOCOL_VERSION }, &[]).unwrap();
-        assert_eq!(self.recv().0, Message::Hello { version: PROTOCOL_VERSION });
+        self.client
+            .send(
+                &Message::Hello {
+                    version: PROTOCOL_VERSION,
+                },
+                &[],
+            )
+            .unwrap();
+        assert_eq!(
+            self.recv().0,
+            Message::Hello {
+                version: PROTOCOL_VERSION
+            }
+        );
         match self.recv().0 {
             Message::DisplayList(l) => l,
             other => panic!("{:?}", other),
@@ -253,7 +307,16 @@ fn handshake_frames_and_fd_hygiene() {
     let h = Harness::new(source, FakeAuth::new());
     let list = h.handshake();
     assert_eq!(list.len(), 2);
-    h.client.send(&Message::Start { display_id: 2, max_fps: 120, max_in_flight: 2 }, &[]).unwrap();
+    h.client
+        .send(
+            &Message::Start {
+                display_id: 2,
+                max_fps: 120,
+                max_in_flight: 2,
+            },
+            &[],
+        )
+        .unwrap();
     let mut frames = 0;
     let mut last_seq = 0;
     while frames < 20 {
@@ -269,7 +332,9 @@ fn handshake_frames_and_fd_hygiene() {
         unsafe { libc::fstat(fds[0].as_raw_fd(), &mut st) };
         assert_eq!(st.st_size as u32, 64 * 4 * 32);
         drop(fds);
-        h.client.send(&Message::FrameAck { seq: f.seq }, &[]).unwrap();
+        h.client
+            .send(&Message::FrameAck { seq: f.seq }, &[])
+            .unwrap();
         frames += 1;
     }
     h.client.send(&Message::Stop, &[]).unwrap();
@@ -282,22 +347,39 @@ fn handshake_frames_and_fd_hygiene() {
 fn credits_limit_frames_in_flight() {
     let h = Harness::new(FakeSource::new("e2e-credit"), FakeAuth::new());
     h.handshake();
-    h.client.send(&Message::Start { display_id: 1, max_fps: 200, max_in_flight: 2 }, &[]).unwrap();
+    h.client
+        .send(
+            &Message::Start {
+                display_id: 1,
+                max_fps: 200,
+                max_in_flight: 2,
+            },
+            &[],
+        )
+        .unwrap();
     let mut held = Vec::new();
     let deadline = Instant::now() + Duration::from_millis(400);
     while Instant::now() < deadline {
-        if let Some((Message::Frame(f), fds)) = h.client.recv(Some(Duration::from_millis(50))).unwrap() {
+        if let Some((Message::Frame(f), fds)) =
+            h.client.recv(Some(Duration::from_millis(50))).unwrap()
+        {
             held.push((f.seq, fds));
         }
     }
     // Without acknowledgements the service stops after two frames.
     assert_eq!(held.len(), 2, "frames in flight: {}", held.len());
     // Returning one credit lets exactly one more through.
-    h.client.send(&Message::FrameAck { seq: held[0].0 }, &[]).unwrap();
+    h.client
+        .send(&Message::FrameAck { seq: held[0].0 }, &[])
+        .unwrap();
     let (m, _fds) = h.wait_for(|m| matches!(m, Message::Frame(_)));
     let Message::Frame(f) = m else { unreachable!() };
     assert_eq!(f.seq, held[1].0 + 1);
-    assert!(h.client.recv(Some(Duration::from_millis(150))).unwrap().map_or(true, |(m, _)| !matches!(m, Message::Frame(_))));
+    assert!(h
+        .client
+        .recv(Some(Duration::from_millis(150)))
+        .unwrap()
+        .map_or(true, |(m, _)| !matches!(m, Message::Frame(_))));
     drop(held);
     h.finish();
 }
@@ -308,7 +390,10 @@ fn unauthorized_peer_gets_an_error_and_no_frames() {
     auth.admit.store(false, Ordering::SeqCst);
     let h = Harness::new(FakeSource::new("e2e-unauth"), auth);
     match h.recv().0 {
-        Message::Error { code: ErrorCode::Unauthorized, message } => assert!(message.contains("not an allowed")),
+        Message::Error {
+            code: ErrorCode::Unauthorized,
+            message,
+        } => assert!(message.contains("not an allowed")),
         other => panic!("{:?}", other),
     }
     assert_eq!(h.finish(), SessionEnd::Refused);
@@ -319,30 +404,66 @@ fn unauthorized_peer_gets_an_error_and_no_frames() {
     let (client, server) = Conn::pair().unwrap();
     let t = std::thread::spawn(move || {
         let mut s = FakeSource::new("e2e-unauth2");
-        run_session(&server, &mut s, auth.as_ref(), &fast_opts(), &AtomicBool::new(false))
+        run_session(
+            &server,
+            &mut s,
+            auth.as_ref(),
+            &fast_opts(),
+            &AtomicBool::new(false),
+        )
     });
-    assert!(matches!(ServiceClient::handshake(client, Duration::from_secs(2)), Err(ClientError::Refused(_))));
+    assert!(matches!(
+        ServiceClient::handshake(client, Duration::from_secs(2)),
+        Err(ClientError::Refused(_))
+    ));
     t.join().unwrap();
 }
 
 #[test]
 fn wrong_version_and_garbage_are_refused() {
     let h = Harness::new(FakeSource::new("e2e-ver"), FakeAuth::new());
-    h.client.send(&Message::Hello { version: PROTOCOL_VERSION + 1 }, &[]).unwrap();
-    assert!(matches!(h.recv().0, Message::Error { code: ErrorCode::BadVersion, .. }));
+    h.client
+        .send(
+            &Message::Hello {
+                version: PROTOCOL_VERSION + 1,
+            },
+            &[],
+        )
+        .unwrap();
+    assert!(matches!(
+        h.recv().0,
+        Message::Error {
+            code: ErrorCode::BadVersion,
+            ..
+        }
+    ));
     assert_eq!(h.finish(), SessionEnd::ProtocolError);
 
     let h = Harness::new(FakeSource::new("e2e-garbage"), FakeAuth::new());
     h.handshake();
-    h.client.send_raw(b"\x10\x00\x00\x00\x04\x00\x00\x00garbage!", &[]).unwrap();
-    assert!(matches!(h.recv().0, Message::Error { code: ErrorCode::BadMessage, .. }));
+    h.client
+        .send_raw(b"\x10\x00\x00\x00\x04\x00\x00\x00garbage!", &[])
+        .unwrap();
+    assert!(matches!(
+        h.recv().0,
+        Message::Error {
+            code: ErrorCode::BadMessage,
+            ..
+        }
+    ));
     assert_eq!(h.finish(), SessionEnd::ProtocolError);
 
     // A client must not send service messages.
     let h = Harness::new(FakeSource::new("e2e-role"), FakeAuth::new());
     h.handshake();
     h.client.send(&Message::DisplayList(vec![]), &[]).unwrap();
-    assert!(matches!(h.recv().0, Message::Error { code: ErrorCode::BadMessage, .. }));
+    assert!(matches!(
+        h.recv().0,
+        Message::Error {
+            code: ErrorCode::BadMessage,
+            ..
+        }
+    ));
     assert_eq!(h.finish(), SessionEnd::ProtocolError);
 }
 
@@ -350,8 +471,23 @@ fn wrong_version_and_garbage_are_refused() {
 fn unknown_display_is_an_error_not_a_disconnect() {
     let h = Harness::new(FakeSource::new("e2e-nodisp"), FakeAuth::new());
     h.handshake();
-    h.client.send(&Message::Start { display_id: 77, max_fps: 30, max_in_flight: 1 }, &[]).unwrap();
-    assert!(matches!(h.recv().0, Message::Error { code: ErrorCode::NoSuchDisplay, .. }));
+    h.client
+        .send(
+            &Message::Start {
+                display_id: 77,
+                max_fps: 30,
+                max_in_flight: 1,
+            },
+            &[],
+        )
+        .unwrap();
+    assert!(matches!(
+        h.recv().0,
+        Message::Error {
+            code: ErrorCode::NoSuchDisplay,
+            ..
+        }
+    ));
     h.client.send(&Message::ListDisplays, &[]).unwrap();
     assert!(matches!(h.recv().0, Message::DisplayList(l) if l.len() == 2));
     h.finish();
@@ -362,19 +498,48 @@ fn session_switch_pauses_and_resumes() {
     let auth = FakeAuth::new();
     let h = Harness::new(FakeSource::new("e2e-pause"), auth.clone());
     h.handshake();
-    h.client.send(&Message::Start { display_id: 1, max_fps: 100, max_in_flight: 4 }, &[]).unwrap();
+    h.client
+        .send(
+            &Message::Start {
+                display_id: 1,
+                max_fps: 100,
+                max_in_flight: 4,
+            },
+            &[],
+        )
+        .unwrap();
     h.wait_for(|m| matches!(m, Message::Frame(_)));
     auth.active.store(false, Ordering::SeqCst);
-    h.wait_for(|m| matches!(m, Message::Status { code: StatusCode::Paused, .. }));
+    h.wait_for(|m| {
+        matches!(
+            m,
+            Message::Status {
+                code: StatusCode::Paused,
+                ..
+            }
+        )
+    });
     // Paused: nothing but possibly frames already queued before the switch.
     let deadline = Instant::now() + Duration::from_millis(300);
     while Instant::now() < deadline {
         if let Some((m, _)) = h.client.recv(Some(Duration::from_millis(50))).unwrap() {
-            assert!(!matches!(m, Message::Frame(_) | Message::Cursor(_)), "sent while paused: {:?}", m.kind());
+            assert!(
+                !matches!(m, Message::Frame(_) | Message::Cursor(_)),
+                "sent while paused: {:?}",
+                m.kind()
+            );
         }
     }
     auth.active.store(true, Ordering::SeqCst);
-    h.wait_for(|m| matches!(m, Message::Status { code: StatusCode::Active, .. }));
+    h.wait_for(|m| {
+        matches!(
+            m,
+            Message::Status {
+                code: StatusCode::Active,
+                ..
+            }
+        )
+    });
     h.wait_for(|m| matches!(m, Message::Frame(_)));
     h.finish();
 }
@@ -384,12 +549,37 @@ fn screen_off_and_display_changes_are_reported() {
     let source = FakeSource::new("e2e-off");
     let h = Harness::new(source.clone(), FakeAuth::new());
     h.handshake();
-    h.client.send(&Message::Start { display_id: 1, max_fps: 100, max_in_flight: 4 }, &[]).unwrap();
+    h.client
+        .send(
+            &Message::Start {
+                display_id: 1,
+                max_fps: 100,
+                max_in_flight: 4,
+            },
+            &[],
+        )
+        .unwrap();
     h.wait_for(|m| matches!(m, Message::Frame(_)));
     source.set(|s| s.screen = Screen::Off);
-    h.wait_for(|m| matches!(m, Message::Status { code: StatusCode::NoFramebuffer, display_id: 1 }));
+    h.wait_for(|m| {
+        matches!(
+            m,
+            Message::Status {
+                code: StatusCode::NoFramebuffer,
+                display_id: 1
+            }
+        )
+    });
     source.set(|s| s.screen = Screen::On);
-    h.wait_for(|m| matches!(m, Message::Status { code: StatusCode::Active, display_id: 1 }));
+    h.wait_for(|m| {
+        matches!(
+            m,
+            Message::Status {
+                code: StatusCode::Active,
+                display_id: 1
+            }
+        )
+    });
     h.wait_for(|m| matches!(m, Message::Frame(_)));
 
     // Hotplug: a third display appears.
@@ -397,7 +587,15 @@ fn screen_off_and_display_changes_are_reported() {
     h.wait_for(|m| matches!(m, Message::DisplaysChanged(l) if l.len() == 3));
     // The streamed display disappears.
     source.set(|s| s.displays.retain(|d| d.id != 1));
-    h.wait_for(|m| matches!(m, Message::Status { code: StatusCode::Gone, display_id: 1 }));
+    h.wait_for(|m| {
+        matches!(
+            m,
+            Message::Status {
+                code: StatusCode::Gone,
+                display_id: 1
+            }
+        )
+    });
     h.finish();
 }
 
@@ -406,9 +604,20 @@ fn cursor_image_only_when_it_changes() {
     let source = FakeSource::new("e2e-cursor");
     let h = Harness::new(source.clone(), FakeAuth::new());
     h.handshake();
-    h.client.send(&Message::Start { display_id: 1, max_fps: 100, max_in_flight: 4 }, &[]).unwrap();
+    h.client
+        .send(
+            &Message::Start {
+                display_id: 1,
+                max_fps: 100,
+                max_in_flight: 4,
+            },
+            &[],
+        )
+        .unwrap();
     let (m, _) = h.wait_for(|m| matches!(m, Message::Cursor(_)));
-    let Message::Cursor(c) = m else { unreachable!() };
+    let Message::Cursor(c) = m else {
+        unreachable!()
+    };
     assert!(c.visible);
     assert_eq!((c.x, c.y, c.width, c.height), (10, 5, 2, 1));
     let g1 = c.generation;
@@ -417,20 +626,26 @@ fn cursor_image_only_when_it_changes() {
     // Moving: position updates without a picture.
     source.set(|s| s.cursor.as_mut().unwrap().x = 20);
     let (m, _) = h.wait_for(|m| matches!(m, Message::Cursor(_)));
-    let Message::Cursor(c) = m else { unreachable!() };
+    let Message::Cursor(c) = m else {
+        unreachable!()
+    };
     assert_eq!((c.x, c.generation, c.image.is_none()), (20, g1, true));
 
     // New shape (new framebuffer): new generation with the picture.
     source.set(|s| s.cursor.as_mut().unwrap().fb_id = 501);
     let (m, _) = h.wait_for(|m| matches!(m, Message::Cursor(_)));
-    let Message::Cursor(c) = m else { unreachable!() };
+    let Message::Cursor(c) = m else {
+        unreachable!()
+    };
     assert_ne!(c.generation, g1);
     assert_eq!(c.image.as_deref().map(|i| i[0]), Some(501u32 as u8));
 
     // Cursor leaves the display (plane moves to another CRTC).
     source.set(|s| s.cursor = None);
     let (m, _) = h.wait_for(|m| matches!(m, Message::Cursor(_)));
-    let Message::Cursor(c) = m else { unreachable!() };
+    let Message::Cursor(c) = m else {
+        unreachable!()
+    };
     assert!(!c.visible);
     // The picture is read once per framebuffer, not per tick.
     assert!(source.0.lock().unwrap().cursor_reads <= 3);
@@ -457,15 +672,31 @@ impl Server {
     fn start(path: &std::path::Path, source: FakeSource, max_clients: usize) -> Server {
         Self::start_with(path, source, max_clients, FakeAuth::new())
     }
-    fn start_with(path: &std::path::Path, source: FakeSource, max_clients: usize, auth: Arc<FakeAuth>) -> Server {
+    fn start_with(
+        path: &std::path::Path,
+        source: FakeSource,
+        max_clients: usize,
+        auth: Arc<FakeAuth>,
+    ) -> Server {
         let listener = Listener::bind(path, 0o666).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
         let auth: Arc<dyn Authorizer> = auth;
         let thread = std::thread::spawn(move || {
-            serve_with(&listener, move || source.clone(), auth, fast_opts(), max_clients, stop2).unwrap();
+            serve_with(
+                &listener,
+                move || source.clone(),
+                auth,
+                fast_opts(),
+                max_clients,
+                stop2,
+            )
+            .unwrap();
         });
-        Server { stop, thread: Some(thread) }
+        Server {
+            stop,
+            thread: Some(thread),
+        }
     }
     fn shutdown(mut self) {
         self.stop.store(true, Ordering::SeqCst);
@@ -474,7 +705,12 @@ impl Server {
 }
 
 fn config() -> StreamConfig {
-    StreamConfig { width: 128, height: 64, fps: 60, ..StreamConfig::default() }
+    StreamConfig {
+        width: 128,
+        height: 64,
+        fps: 60,
+        ..StreamConfig::default()
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -499,7 +735,15 @@ async fn drm_service_capture_end_to_end_with_reconnect() {
             continue;
         }
         match &f.buffer {
-            GpuBuffer::DmaBuf { fd, width, height, stride, fourcc, size, .. } => {
+            GpuBuffer::DmaBuf {
+                fd,
+                width,
+                height,
+                stride,
+                fourcc,
+                size,
+                ..
+            } => {
                 assert!(*fd >= 0);
                 assert_eq!((*width, *height, *stride, *fourcc), (64, 32, 256, XR24));
                 assert_eq!(*size, 64 * 32 * 4);
@@ -532,7 +776,10 @@ async fn drm_service_capture_end_to_end_with_reconnect() {
     let mut after = 0;
     let deadline = Instant::now() + Duration::from_secs(10);
     while after < 5 {
-        assert!(Instant::now() < deadline, "no frames after the service restarted");
+        assert!(
+            Instant::now() < deadline,
+            "no frames after the service restarted"
+        );
         let f = cap.next_frame().await.unwrap();
         if f.is_new_frame {
             after += 1;
@@ -555,7 +802,11 @@ async fn drm_service_capture_end_to_end_with_reconnect() {
         assert!(!cap.next_frame().await.unwrap().is_new_frame);
         repeats += 1;
     }
-    assert!((32..=38).contains(&repeats), "{} repeats in 600 ms at 60 fps", repeats);
+    assert!(
+        (32..=38).contains(&repeats),
+        "{} repeats in 600 ms at 60 fps",
+        repeats
+    );
 
     cap.stop().await.unwrap();
     assert!(!cap.is_capturing());
@@ -595,7 +846,10 @@ async fn a_display_switched_off_and_on_streams_again() {
     let mut frames = 0;
     let deadline = Instant::now() + Duration::from_secs(5);
     while frames < 3 {
-        assert!(Instant::now() < deadline, "no frames after the display came back");
+        assert!(
+            Instant::now() < deadline,
+            "no frames after the display came back"
+        );
         if cap.next_frame().await.unwrap().is_new_frame {
             frames += 1;
         }
@@ -676,17 +930,34 @@ fn refused_clients_take_no_slot() {
     let intruders: Vec<Conn> = (0..8)
         .map(|_| {
             let c = Conn::connect(&path).unwrap();
-            c.send(&Message::Hello { version: PROTOCOL_VERSION }, &[]).unwrap();
+            c.send(
+                &Message::Hello {
+                    version: PROTOCOL_VERSION,
+                },
+                &[],
+            )
+            .unwrap();
             c
         })
         .collect();
     let t = Instant::now();
-    let agent = ServiceClient::connect(&path, Duration::from_secs(2)).expect("the agent was turned away");
-    assert!(t.elapsed() < Duration::from_millis(400), "accepting waited on refused clients: {:?}", t.elapsed());
+    let agent =
+        ServiceClient::connect(&path, Duration::from_secs(2)).expect("the agent was turned away");
+    assert!(
+        t.elapsed() < Duration::from_millis(400),
+        "accepting waited on refused clients: {:?}",
+        t.elapsed()
+    );
     assert_eq!(auth.refuse_next.load(Ordering::SeqCst), 0);
     for c in &intruders {
         match c.recv(Some(Duration::from_secs(1))) {
-            Ok(Some((Message::Error { code: ErrorCode::Unauthorized, .. }, _))) => {}
+            Ok(Some((
+                Message::Error {
+                    code: ErrorCode::Unauthorized,
+                    ..
+                },
+                _,
+            ))) => {}
             other => panic!("{:?}", other.map(|m| m.map(|(m, _)| m.kind()))),
         }
     }
@@ -694,12 +965,22 @@ fn refused_clients_take_no_slot() {
     // its answer does not hold up the next accept either.
     let t = Instant::now();
     let busy = Conn::connect(&path).unwrap();
-    busy.send(&Message::Hello { version: PROTOCOL_VERSION }, &[]).unwrap();
+    busy.send(
+        &Message::Hello {
+            version: PROTOCOL_VERSION,
+        },
+        &[],
+    )
+    .unwrap();
     match ServiceClient::connect(&path, Duration::from_secs(2)) {
         Err(ClientError::Protocol(m)) => assert!(m.contains("too many")),
         other => panic!("{:?}", other.map(|_| ())),
     }
-    assert!(t.elapsed() < Duration::from_millis(400), "accepting waited on a busy client: {:?}", t.elapsed());
+    assert!(
+        t.elapsed() < Duration::from_millis(400),
+        "accepting waited on a busy client: {:?}",
+        t.elapsed()
+    );
     drop((agent, busy, intruders));
     server.shutdown();
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
@@ -724,7 +1005,16 @@ fn connect_burst_does_not_leak() {
     let ok = AtomicU32::new(0);
     for _ in 0..20 {
         if let Ok(c) = ServiceClient::connect(&path, Duration::from_secs(2)) {
-            c.conn.send(&Message::Start { display_id: 1, max_fps: 60, max_in_flight: 1 }, &[]).unwrap();
+            c.conn
+                .send(
+                    &Message::Start {
+                        display_id: 1,
+                        max_fps: 60,
+                        max_in_flight: 1,
+                    },
+                    &[],
+                )
+                .unwrap();
             let _ = c.conn.recv(Some(Duration::from_millis(200)));
             ok.fetch_add(1, Ordering::SeqCst);
         }
@@ -743,17 +1033,30 @@ fn slow_cursor_reads_do_not_stall_frames() {
     source.set(|s| s.cursor_read_delay = Duration::from_millis(150));
     let h = Harness::new(source.clone(), FakeAuth::new());
     h.handshake();
-    h.client.send(&Message::Start { display_id: 1, max_fps: 100, max_in_flight: 4 }, &[]).unwrap();
+    h.client
+        .send(
+            &Message::Start {
+                display_id: 1,
+                max_fps: 100,
+                max_in_flight: 4,
+            },
+            &[],
+        )
+        .unwrap();
     let t0 = Instant::now();
     let (mut frames, mut max_gap, mut last) = (0u32, Duration::ZERO, Instant::now());
     let mut fb = 500u32;
     let mut images = Vec::new();
     while t0.elapsed() < Duration::from_millis(1000) {
-        let Some((m, fds)) = h.client.recv(Some(Duration::from_millis(200))).unwrap() else { continue };
+        let Some((m, fds)) = h.client.recv(Some(Duration::from_millis(200))).unwrap() else {
+            continue;
+        };
         match m {
             Message::Frame(f) => {
                 drop(fds);
-                h.client.send(&Message::FrameAck { seq: f.seq }, &[]).unwrap();
+                h.client
+                    .send(&Message::FrameAck { seq: f.seq }, &[])
+                    .unwrap();
                 if frames > 0 {
                     max_gap = max_gap.max(last.elapsed());
                 }
@@ -775,9 +1078,17 @@ fn slow_cursor_reads_do_not_stall_frames() {
     h.client.send(&Message::Stop, &[]).unwrap();
     h.finish();
     assert!(frames >= 60, "only {} frames in 1 s at 100 fps", frames);
-    assert!(max_gap < Duration::from_millis(100), "a frame waited {:?} for a cursor read", max_gap);
+    assert!(
+        max_gap < Duration::from_millis(100),
+        "a frame waited {:?} for a cursor read",
+        max_gap
+    );
     // Pictures still arrive, each matching the framebuffer it was read from.
-    assert!(!images.is_empty() && images[0] == 500u32 as u8, "pictures {:?}", images);
+    assert!(
+        !images.is_empty() && images[0] == 500u32 as u8,
+        "pictures {:?}",
+        images
+    );
 }
 
 /// Frames (acknowledged at once) and cursor messages received for `dur`.
@@ -785,10 +1096,14 @@ fn count_frames(h: &Harness, dur: Duration, mut each: impl FnMut(&Message)) -> u
     let t0 = Instant::now();
     let mut frames = 0;
     while t0.elapsed() < dur {
-        let Some((m, fds)) = h.client.recv(Some(Duration::from_millis(50))).unwrap() else { continue };
+        let Some((m, fds)) = h.client.recv(Some(Duration::from_millis(50))).unwrap() else {
+            continue;
+        };
         drop(fds);
         if let Message::Frame(f) = &m {
-            h.client.send(&Message::FrameAck { seq: f.seq }, &[]).unwrap();
+            h.client
+                .send(&Message::FrameAck { seq: f.seq }, &[])
+                .unwrap();
             frames += 1;
         }
         each(&m);
@@ -803,7 +1118,16 @@ fn vblank_paces_frames_to_the_refresh_rate() {
     source.set(|s| s.vblank = Some(Duration::from_millis(10)));
     let h = Harness::new(source, FakeAuth::new());
     h.handshake();
-    h.client.send(&Message::Start { display_id: 1, max_fps: 240, max_in_flight: 4 }, &[]).unwrap();
+    h.client
+        .send(
+            &Message::Start {
+                display_id: 1,
+                max_fps: 240,
+                max_in_flight: 4,
+            },
+            &[],
+        )
+        .unwrap();
     let frames = count_frames(&h, Duration::from_secs(1), |_| {});
     h.client.send(&Message::Stop, &[]).unwrap();
     h.finish();
@@ -817,11 +1141,24 @@ fn frame_rate_cap_holds_with_vblank() {
     source.set(|s| s.vblank = Some(Duration::from_millis(5)));
     let h = Harness::new(source, FakeAuth::new());
     h.handshake();
-    h.client.send(&Message::Start { display_id: 1, max_fps: 50, max_in_flight: 4 }, &[]).unwrap();
+    h.client
+        .send(
+            &Message::Start {
+                display_id: 1,
+                max_fps: 50,
+                max_in_flight: 4,
+            },
+            &[],
+        )
+        .unwrap();
     let frames = count_frames(&h, Duration::from_secs(1), |_| {});
     h.client.send(&Message::Stop, &[]).unwrap();
     h.finish();
-    assert!((42..=55).contains(&frames), "{} frames for a cap of 50", frames);
+    assert!(
+        (42..=55).contains(&frames),
+        "{} frames for a cap of 50",
+        frames
+    );
 }
 
 #[test]
@@ -833,7 +1170,16 @@ fn unchanged_picture_is_not_sent_again_but_the_cursor_is() {
     });
     let h = Harness::new(source.clone(), FakeAuth::new());
     h.handshake();
-    h.client.send(&Message::Start { display_id: 1, max_fps: 100, max_in_flight: 4 }, &[]).unwrap();
+    h.client
+        .send(
+            &Message::Start {
+                display_id: 1,
+                max_fps: 100,
+                max_in_flight: 4,
+            },
+            &[],
+        )
+        .unwrap();
     let mut cursor_x = Vec::new();
     let mut moved = false;
     let t0 = Instant::now();
@@ -847,8 +1193,16 @@ fn unchanged_picture_is_not_sent_again_but_the_cursor_is() {
         }
     });
     // The first picture, then one refresh after a second.
-    assert!((1..=3).contains(&frames), "{} frames of a static screen", frames);
-    assert!(cursor_x.contains(&40), "cursor moves still reported: {:?}", cursor_x);
+    assert!(
+        (1..=3).contains(&frames),
+        "{} frames of a static screen",
+        frames
+    );
+    assert!(
+        cursor_x.contains(&40),
+        "cursor moves still reported: {:?}",
+        cursor_x
+    );
     // A new picture (the compositor flips) goes out at the next vblank.
     source.set(|s| s.fixed_fb = Some(78));
     let frames = count_frames(&h, Duration::from_millis(200), |_| {});
@@ -866,21 +1220,42 @@ fn picture_comes_back_at_once_after_the_screen_was_off() {
     });
     let h = Harness::new(source.clone(), FakeAuth::new());
     h.handshake();
-    h.client.send(&Message::Start { display_id: 1, max_fps: 60, max_in_flight: 4 }, &[]).unwrap();
+    h.client
+        .send(
+            &Message::Start {
+                display_id: 1,
+                max_fps: 60,
+                max_in_flight: 4,
+            },
+            &[],
+        )
+        .unwrap();
     h.wait_for(|m| matches!(m, Message::Frame(_)));
     // Screen off: no vblank and no framebuffer; then on with the same id.
     source.set(|s| {
         s.vblank = None;
         s.screen = Screen::Off;
     });
-    h.wait_for(|m| matches!(m, Message::Status { code: StatusCode::NoFramebuffer, .. }));
+    h.wait_for(|m| {
+        matches!(
+            m,
+            Message::Status {
+                code: StatusCode::NoFramebuffer,
+                ..
+            }
+        )
+    });
     source.set(|s| {
         s.vblank = Some(Duration::from_millis(10));
         s.screen = Screen::On;
     });
     let t = Instant::now();
     h.wait_for(|m| matches!(m, Message::Frame(_)));
-    assert!(t.elapsed() < Duration::from_millis(500), "picture took {:?} to come back", t.elapsed());
+    assert!(
+        t.elapsed() < Duration::from_millis(500),
+        "picture took {:?} to come back",
+        t.elapsed()
+    );
     h.client.send(&Message::Stop, &[]).unwrap();
     h.finish();
 }

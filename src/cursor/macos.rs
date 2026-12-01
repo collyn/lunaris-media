@@ -85,7 +85,12 @@ pub struct MacOsCursorCapture {
 
 impl MacOsCursorCapture {
     pub fn new() -> Result<Self, MediaError> {
-        Ok(Self { seed: None, last: None, recheck: false, scale: display_scale() })
+        Ok(Self {
+            seed: None,
+            last: None,
+            recheck: false,
+            scale: display_scale(),
+        })
     }
 }
 
@@ -126,7 +131,8 @@ fn cursor_image(scale: f64) -> Option<CursorImage> {
         // (Retained) or live in this autorelease pool, and the CGImage is
         // retained before it is wrapped (released when `cg` drops).
         unsafe {
-            let cursor: Option<Retained<AnyObject>> = msg_send![class!(NSCursor), currentSystemCursor];
+            let cursor: Option<Retained<AnyObject>> =
+                msg_send![class!(NSCursor), currentSystemCursor];
             let cursor = cursor?;
             let image: Option<Retained<AnyObject>> = msg_send![&*cursor, image];
             let image = image?;
@@ -165,7 +171,10 @@ fn cursor_image(scale: f64) -> Option<CursorImage> {
                 kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big,
             );
             ctx.draw_image(
-                CGRect::new(&CGPoint::new(0.0, 0.0), &CGSize::new(width as f64, height as f64)),
+                CGRect::new(
+                    &CGPoint::new(0.0, 0.0),
+                    &CGSize::new(width as f64, height as f64),
+                ),
                 &cg,
             );
             let mut rgba = ctx.data().to_vec();

@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use core_graphics::display::{CGDisplay, CGPoint};
 use core_graphics::event::{
-    CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField, ScrollEventUnit,
+    CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField,
+    ScrollEventUnit,
 };
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 
@@ -61,7 +62,12 @@ fn desktop_bounds() -> (f64, f64, f64, f64) {
     }
     if b.0 > b.2 {
         let r = CGDisplay::main().bounds();
-        return (r.origin.x, r.origin.y, r.origin.x + r.size.width, r.origin.y + r.size.height);
+        return (
+            r.origin.x,
+            r.origin.y,
+            r.origin.x + r.size.width,
+            r.origin.y + r.size.height,
+        );
     }
     b
 }
@@ -74,21 +80,62 @@ fn clamp_to_desktop(p: CGPoint) -> CGPoint {
 /// The point a position in a picture of `reference` size aims at, on the
 /// display `display` (a CGDirectDisplayID; else the main one). Past the
 /// picture's edge goes on onto the next display.
-pub(crate) fn display_point(display: Option<&str>, x: i32, y: i32, reference: (i32, i32)) -> CGPoint {
-    let id = display.and_then(|d| d.parse::<u32>().ok()).unwrap_or_else(|| CGDisplay::main().id);
+pub(crate) fn display_point(
+    display: Option<&str>,
+    x: i32,
+    y: i32,
+    reference: (i32, i32),
+) -> CGPoint {
+    let id = display
+        .and_then(|d| d.parse::<u32>().ok())
+        .unwrap_or_else(|| CGDisplay::main().id);
     let r = CGDisplay::new(id).bounds();
-    let r = if r.size.width > 0.0 { r } else { CGDisplay::main().bounds() };
+    let r = if r.size.width > 0.0 {
+        r
+    } else {
+        CGDisplay::main().bounds()
+    };
     let px = r.origin.x + x as f64 * r.size.width / reference.0.max(1) as f64;
     let py = r.origin.y + y as f64 * r.size.height / reference.1.max(1) as f64;
     clamp_to_desktop(CGPoint::new(px, py))
 }
 
 /// The bit of a held button, its Quartz button and its event types.
-fn button_kind(button: u32) -> Option<(u32, CGMouseButton, i64, CGEventType, CGEventType, CGEventType)> {
+fn button_kind(
+    button: u32,
+) -> Option<(
+    u32,
+    CGMouseButton,
+    i64,
+    CGEventType,
+    CGEventType,
+    CGEventType,
+)> {
     Some(match button {
-        1 => (1, CGMouseButton::Left, 0, CGEventType::LeftMouseDown, CGEventType::LeftMouseUp, CGEventType::LeftMouseDragged),
-        3 => (2, CGMouseButton::Right, 1, CGEventType::RightMouseDown, CGEventType::RightMouseUp, CGEventType::RightMouseDragged),
-        2 => (4, CGMouseButton::Center, 2, CGEventType::OtherMouseDown, CGEventType::OtherMouseUp, CGEventType::OtherMouseDragged),
+        1 => (
+            1,
+            CGMouseButton::Left,
+            0,
+            CGEventType::LeftMouseDown,
+            CGEventType::LeftMouseUp,
+            CGEventType::LeftMouseDragged,
+        ),
+        3 => (
+            2,
+            CGMouseButton::Right,
+            1,
+            CGEventType::RightMouseDown,
+            CGEventType::RightMouseUp,
+            CGEventType::RightMouseDragged,
+        ),
+        2 => (
+            4,
+            CGMouseButton::Center,
+            2,
+            CGEventType::OtherMouseDown,
+            CGEventType::OtherMouseUp,
+            CGEventType::OtherMouseDragged,
+        ),
         // Back / forward.
         8 | 9 => (
             if button == 8 { 8 } else { 16 },
@@ -123,7 +170,9 @@ impl MacInput {
                  (System Settings > Privacy & Security > Accessibility)"
             );
         }
-        Self { state: Mutex::new(State::default()) }
+        Self {
+            state: Mutex::new(State::default()),
+        }
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -157,10 +206,19 @@ impl MacInput {
 
     pub(crate) fn move_relative(&self, dx: i32, dy: i32) {
         let at = pointer();
-        self.move_to(clamp_to_desktop(CGPoint::new(at.x + dx as f64, at.y + dy as f64)), Some((dx, dy)));
+        self.move_to(
+            clamp_to_desktop(CGPoint::new(at.x + dx as f64, at.y + dy as f64)),
+            Some((dx, dy)),
+        );
     }
 
-    pub(crate) fn move_absolute(&self, display: Option<&str>, x: i32, y: i32, reference: (i32, i32)) {
+    pub(crate) fn move_absolute(
+        &self,
+        display: Option<&str>,
+        x: i32,
+        y: i32,
+        reference: (i32, i32),
+    ) {
         self.move_to(display_point(display, x, y, reference), None);
     }
 
@@ -178,7 +236,9 @@ impl MacInput {
             }
             return;
         }
-        let Some((bit, which, number, down, up, _)) = button_kind(button) else { return };
+        let Some((bit, which, number, down, up, _)) = button_kind(button) else {
+            return;
+        };
         let at = pointer();
         let (count, flags) = {
             let mut st = self.state();
@@ -215,7 +275,9 @@ impl MacInput {
     /// Wheel steps (one per notch), vertical and horizontal.
     pub(crate) fn scroll(&self, vertical: i32, horizontal: i32) {
         let Some(src) = source() else { return };
-        if let Ok(e) = CGEvent::new_scroll_event(src, ScrollEventUnit::LINE, 2, vertical, horizontal, 0) {
+        if let Ok(e) =
+            CGEvent::new_scroll_event(src, ScrollEventUnit::LINE, 2, vertical, horizontal, 0)
+        {
             e.set_flags(CGEventFlags::from_bits_truncate(self.state().flags));
             e.post(CGEventTapLocation::HID);
         }
@@ -428,7 +490,7 @@ mod tests {
         assert_eq!(vk_to_mac(0x0D), Some(0x24)); // Return
         assert_eq!(vk_to_mac(0x5B), Some(0x37)); // Windows → Command
         assert_eq!(vk_to_mac(0x12), Some(0x3A)); // Alt → Option
-        // Every letter and digit has a key, and no two share one.
+                                                 // Every letter and digit has a key, and no two share one.
         let mut seen = std::collections::HashSet::new();
         for vk in (0x30..=0x39).chain(0x41..=0x5A) {
             assert!(seen.insert(vk_to_mac(vk).expect("mapped")), "VK 0x{vk:02x}");

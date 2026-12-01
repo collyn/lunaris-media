@@ -10,9 +10,18 @@ fn main() {
     use lunaris_media::types::AudioCaptureConfig;
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    let seconds: f64 = std::env::args().nth(1).filter(|a| !a.starts_with('-')).and_then(|s| s.parse().ok()).unwrap_or(4.0);
+    let seconds: f64 = std::env::args()
+        .nth(1)
+        .filter(|a| !a.starts_with('-'))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(4.0);
     let microphone = std::env::args().any(|a| a == "--microphone");
-    let config = AudioCaptureConfig { sample_rate: 48_000, channels: 2, frame_size_ms: 10, microphone };
+    let config = AudioCaptureConfig {
+        sample_rate: 48_000,
+        channels: 2,
+        frame_size_ms: 10,
+        microphone,
+    };
     let mut capture = LinuxAudioCapture::new().expect("audio device");
     capture.start(&config).expect("start");
     let start = std::time::Instant::now();

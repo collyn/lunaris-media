@@ -729,23 +729,47 @@ impl WindowsAmfEncoder {
         };
         let bitrate = config.bitrate_kbps as i64 * 1000;
         let usage_prop = self.codec.prop("Usage", "HevcUsage", "AV1Usage");
-        let frame_size_prop = self.codec.prop("FrameSize", "HevcFrameSize", "AV1FrameSize");
-        let frame_rate_prop = self.codec.prop("FrameRate", "HevcFrameRate", "AV1FrameRate");
-        let target_bitrate_prop = self.codec.prop("TargetBitrate", "HevcTargetBitrate", "AV1TargetBitrate");
-        let peak_bitrate_prop = self.codec.prop("PeakBitrate", "HevcPeakBitrate", "AV1PeakBitrate");
-        let rate_control_prop = self
+        let frame_size_prop = self
             .codec
-            .prop("RateControlMethod", "HevcRateControlMethod", "AV1RateControlMethod");
-        let quality_preset_prop = self.codec.prop("QualityPreset", "HevcQualityPreset", "AV1QualityPreset");
-        let b_picture_prop = self.codec.prop("BPicturesPattern", "HevcBPicturesPattern", "AV1BPicturesPattern");
-        let low_latency_prop = self
+            .prop("FrameSize", "HevcFrameSize", "AV1FrameSize");
+        let frame_rate_prop = self
             .codec
-            .prop("LowLatencyInternal", "HevcLowLatencyInternal", "AV1LowLatencyInternal");
-        let idr_period_prop = self.codec.prop("IDRPeriod", "HevcIDRPeriod", "AV1IDRPeriod");
-        let header_spacing_prop = self
+            .prop("FrameRate", "HevcFrameRate", "AV1FrameRate");
+        let target_bitrate_prop =
+            self.codec
+                .prop("TargetBitrate", "HevcTargetBitrate", "AV1TargetBitrate");
+        let peak_bitrate_prop = self
             .codec
-            .prop("HeaderInsertionSpacing", "HevcHeaderInsertionSpacing", "AV1HeaderInsertionSpacing");
-        let output_mode_prop = self.codec.prop("OutputMode", "HevcOutputMode", "AV1OutputMode");
+            .prop("PeakBitrate", "HevcPeakBitrate", "AV1PeakBitrate");
+        let rate_control_prop = self.codec.prop(
+            "RateControlMethod",
+            "HevcRateControlMethod",
+            "AV1RateControlMethod",
+        );
+        let quality_preset_prop =
+            self.codec
+                .prop("QualityPreset", "HevcQualityPreset", "AV1QualityPreset");
+        let b_picture_prop = self.codec.prop(
+            "BPicturesPattern",
+            "HevcBPicturesPattern",
+            "AV1BPicturesPattern",
+        );
+        let low_latency_prop = self.codec.prop(
+            "LowLatencyInternal",
+            "HevcLowLatencyInternal",
+            "AV1LowLatencyInternal",
+        );
+        let idr_period_prop = self
+            .codec
+            .prop("IDRPeriod", "HevcIDRPeriod", "AV1IDRPeriod");
+        let header_spacing_prop = self.codec.prop(
+            "HeaderInsertionSpacing",
+            "HevcHeaderInsertionSpacing",
+            "AV1HeaderInsertionSpacing",
+        );
+        let output_mode_prop = self
+            .codec
+            .prop("OutputMode", "HevcOutputMode", "AV1OutputMode");
         log::info!(
             "Native AMF: configuring component (usage={}, size={}x{}, fps={}, bitrate={}kbps)",
             usage,
@@ -902,11 +926,8 @@ impl WindowsAmfEncoder {
         // not write the requested colour description yet (Phase 3). Measured
         // on AMF (RX 6600 XT): its H.264 stream decodes as BT.709 limited, so
         // converting to anything else shows wrong colours.
-        let colorspace = crate::colorspace::from_client_config(
-            crate::types::DEFAULT_ENCODER_CSC_MODE,
-            0,
-            false,
-        );
+        let colorspace =
+            crate::colorspace::from_client_config(crate::types::DEFAULT_ENCODER_CSC_MODE, 0, false);
         super::set_video_processor_colorspace(&video_context, &processor, &colorspace);
         self.video_device = Some(video_device);
         self.video_context = Some(video_context);
@@ -1093,7 +1114,11 @@ impl WindowsAmfEncoder {
                     }
                 };
                 try_set_surface_property(
-                    self.codec.prop("ForcePictureType", "HevcForcePictureType", "AV1ForcePictureType"),
+                    self.codec.prop(
+                        "ForcePictureType",
+                        "HevcForcePictureType",
+                        "AV1ForcePictureType",
+                    ),
                     amf_variant_int64(AMF_VIDEO_ENCODER_PICTURE_TYPE_IDR),
                 );
                 match self.codec {
@@ -1132,7 +1157,11 @@ impl WindowsAmfEncoder {
     /// until the next one was captured. That added a frame of delay, and on
     /// a desktop that changes unevenly (Windows only captures changes) it
     /// held frames back until the next change: stutter and lag.
-    fn drain_output(&mut self, pts_us: u64, wait: bool) -> Result<Vec<EncodedVideoFrame>, MediaError> {
+    fn drain_output(
+        &mut self,
+        pts_us: u64,
+        wait: bool,
+    ) -> Result<Vec<EncodedVideoFrame>, MediaError> {
         const OUTPUT_WAIT: std::time::Duration = std::time::Duration::from_millis(40);
         let fps = self
             .config
@@ -1192,11 +1221,7 @@ impl WindowsAmfEncoder {
                         FrameType::Inter
                     },
                     pts: pts_us,
-                    duration: if fps > 0 {
-                        1_000_000 / fps as u64
-                    } else {
-                        0
-                    },
+                    duration: if fps > 0 { 1_000_000 / fps as u64 } else { 0 },
                     codec: self.codec.output_codec(),
                 });
             }
@@ -1321,12 +1346,14 @@ impl VideoEncoder for WindowsAmfEncoder {
             let bitrate = bitrate_kbps as i64 * 1000;
             self.set_component_property(
                 self.component,
-                self.codec.prop("TargetBitrate", "HevcTargetBitrate", "AV1TargetBitrate"),
+                self.codec
+                    .prop("TargetBitrate", "HevcTargetBitrate", "AV1TargetBitrate"),
                 amf_variant_int64(bitrate),
             )?;
             self.try_set_component_property(
                 self.component,
-                self.codec.prop("PeakBitrate", "HevcPeakBitrate", "AV1PeakBitrate"),
+                self.codec
+                    .prop("PeakBitrate", "HevcPeakBitrate", "AV1PeakBitrate"),
                 amf_variant_int64(bitrate),
             );
         }
@@ -1346,7 +1373,8 @@ impl VideoEncoder for WindowsAmfEncoder {
         if !self.component.is_null() {
             self.try_set_component_property(
                 self.component,
-                self.codec.prop("FrameRate", "HevcFrameRate", "AV1FrameRate"),
+                self.codec
+                    .prop("FrameRate", "HevcFrameRate", "AV1FrameRate"),
                 amf_variant_rate(fps, 1),
             );
         }

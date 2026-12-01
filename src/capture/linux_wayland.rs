@@ -154,7 +154,12 @@ impl ScreenCapture for PipeWireCapture {
             .spawn(open_portal_session())
             .await
             .map_err(|e| MediaError::CaptureError(format!("Portal task failed: {}", e)))??;
-        let PortalSession { session, node_id, position, size } = opened;
+        let PortalSession {
+            session,
+            node_id,
+            position,
+            size,
+        } = opened;
 
         log::info!(
             "Screencast portal started. Node ID: {} position={:?} size={:?}",
@@ -164,12 +169,15 @@ impl ScreenCapture for PipeWireCapture {
         );
         // Map absolute pointer input onto the monitor the user picked.
         if let (Some((x, y)), Some((w, h))) = (position, size) {
-            crate::input::set_capture_region_for(display_id, crate::input::ScreenRegion {
-                x,
-                y,
-                width: w,
-                height: h,
-            });
+            crate::input::set_capture_region_for(
+                display_id,
+                crate::input::ScreenRegion {
+                    x,
+                    y,
+                    width: w,
+                    height: h,
+                },
+            );
         }
 
         let (frame_tx, frame_rx) = mpsc::channel(FRAME_CHANNEL_CAPACITY);
@@ -182,7 +190,9 @@ impl ScreenCapture for PipeWireCapture {
         let pw_thread = std::thread::Builder::new()
             .name("lunaris-pw".into())
             .spawn(move || {
-                if let Err(e) = run_pipewire_loop(node_id, frame_tx, pw_receiver, config, passthrough) {
+                if let Err(e) =
+                    run_pipewire_loop(node_id, frame_tx, pw_receiver, config, passthrough)
+                {
                     log::error!("PipeWire loop error: {:?}", e);
                 }
                 // Close the portal session after PipeWire stops (removes the
@@ -321,7 +331,11 @@ impl ScreenCapture for PipeWireCapture {
         let enabled = enabled && pipewire_zero_copy_enabled();
         log::info!(
             "PipeWire: DMA-BUF passthrough {}",
-            if enabled { "ON (zero-copy)" } else { "OFF (EGL readback in capture thread)" }
+            if enabled {
+                "ON (zero-copy)"
+            } else {
+                "OFF (EGL readback in capture thread)"
+            }
         );
         self.passthrough
             .store(enabled, std::sync::atomic::Ordering::Relaxed);
@@ -392,8 +406,18 @@ async fn open_portal_session() -> Result<PortalSession, MediaError> {
     use ashpd::desktop::PersistMode;
 
     log::info!("Connecting to Screencast portal...");
-    let screencast = portal_step("Failed to create Screencast portal", PORTAL_CALL_TIMEOUT, Screencast::new()).await?;
-    let session = portal_step("Failed to create portal session", PORTAL_CALL_TIMEOUT, screencast.create_session(Default::default())).await?;
+    let screencast = portal_step(
+        "Failed to create Screencast portal",
+        PORTAL_CALL_TIMEOUT,
+        Screencast::new(),
+    )
+    .await?;
+    let session = portal_step(
+        "Failed to create portal session",
+        PORTAL_CALL_TIMEOUT,
+        screencast.create_session(Default::default()),
+    )
+    .await?;
 
     let config_dir = std::env::var("XDG_CONFIG_HOME")
         .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_default()));
@@ -411,11 +435,12 @@ async fn open_portal_session() -> Result<PortalSession, MediaError> {
         // Cursor as metadata (SPA_META_Cursor): not drawn into the video,
         // forwarded to the client overlay instead. Fall back to embedding
         // when the portal cannot provide metadata.
-        let available = tokio::time::timeout(PORTAL_CALL_TIMEOUT, screencast.available_cursor_modes())
-            .await
-            .ok()
-            .and_then(|r| r.ok())
-            .unwrap_or_default();
+        let available =
+            tokio::time::timeout(PORTAL_CALL_TIMEOUT, screencast.available_cursor_modes())
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .unwrap_or_default();
         if available.contains(CursorMode::METADATA) {
             log::info!("PipeWireCapture: cursor as metadata; browser overlay will render it");
             CursorMode::METADATA
@@ -494,7 +519,12 @@ struct NegotiatedFormat {
 /// readback inside the capture thread.
 fn pipewire_zero_copy_enabled() -> bool {
     std::env::var("LUNARIS_PIPEWIRE_ZERO_COPY")
-        .map(|v| !matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"))
+        .map(|v| {
+            !matches!(
+                v.to_ascii_lowercase().as_str(),
+                "0" | "false" | "no" | "off"
+            )
+        })
         .unwrap_or(true)
 }
 
@@ -532,36 +562,70 @@ mod pods {
         unsafe {
             let mut b = Builder::new(&mut data);
             let mut obj = MaybeUninit::uninit();
-            b.push_object(&mut obj, spa::SPA_TYPE_OBJECT_Format, spa::SPA_PARAM_EnumFormat)
-                .map_err(err("push Format"))?;
+            b.push_object(
+                &mut obj,
+                spa::SPA_TYPE_OBJECT_Format,
+                spa::SPA_PARAM_EnumFormat,
+            )
+            .map_err(err("push Format"))?;
 
-            b.add_prop(spa::SPA_FORMAT_mediaType, 0).map_err(err("mediaType"))?;
-            b.add_id(Id(spa::SPA_MEDIA_TYPE_video)).map_err(err("mediaType"))?;
-            b.add_prop(spa::SPA_FORMAT_mediaSubtype, 0).map_err(err("mediaSubtype"))?;
-            b.add_id(Id(spa::SPA_MEDIA_SUBTYPE_raw)).map_err(err("mediaSubtype"))?;
-            b.add_prop(spa::SPA_FORMAT_VIDEO_format, 0).map_err(err("format"))?;
+            b.add_prop(spa::SPA_FORMAT_mediaType, 0)
+                .map_err(err("mediaType"))?;
+            b.add_id(Id(spa::SPA_MEDIA_TYPE_video))
+                .map_err(err("mediaType"))?;
+            b.add_prop(spa::SPA_FORMAT_mediaSubtype, 0)
+                .map_err(err("mediaSubtype"))?;
+            b.add_id(Id(spa::SPA_MEDIA_SUBTYPE_raw))
+                .map_err(err("mediaSubtype"))?;
+            b.add_prop(spa::SPA_FORMAT_VIDEO_format, 0)
+                .map_err(err("format"))?;
             b.add_id(Id(spa_format)).map_err(err("format"))?;
 
-            b.add_prop(spa::SPA_FORMAT_VIDEO_size, 0).map_err(err("size"))?;
-            let mut choice = MaybeUninit::uninit();
-            b.push_choice(&mut choice, spa::SPA_CHOICE_Range, 0).map_err(err("size choice"))?;
-            b.add_rectangle(Rectangle { width: width.max(1), height: height.max(1) })
+            b.add_prop(spa::SPA_FORMAT_VIDEO_size, 0)
                 .map_err(err("size"))?;
-            b.add_rectangle(Rectangle { width: 1, height: 1 }).map_err(err("size"))?;
-            b.add_rectangle(Rectangle { width: 8192, height: 8192 }).map_err(err("size"))?;
+            let mut choice = MaybeUninit::uninit();
+            b.push_choice(&mut choice, spa::SPA_CHOICE_Range, 0)
+                .map_err(err("size choice"))?;
+            b.add_rectangle(Rectangle {
+                width: width.max(1),
+                height: height.max(1),
+            })
+            .map_err(err("size"))?;
+            b.add_rectangle(Rectangle {
+                width: 1,
+                height: 1,
+            })
+            .map_err(err("size"))?;
+            b.add_rectangle(Rectangle {
+                width: 8192,
+                height: 8192,
+            })
+            .map_err(err("size"))?;
             b.pop(&mut *choice.as_mut_ptr());
 
             // Variable framerate (0/1) bounded by maxFramerate: the compositor
             // then pushes a frame whenever the screen changes, up to `fps`.
-            b.add_prop(spa::SPA_FORMAT_VIDEO_framerate, 0).map_err(err("framerate"))?;
-            b.add_fraction(Fraction { num: 0, denom: 1 }).map_err(err("framerate"))?;
-            b.add_prop(spa::SPA_FORMAT_VIDEO_maxFramerate, 0).map_err(err("maxFramerate"))?;
+            b.add_prop(spa::SPA_FORMAT_VIDEO_framerate, 0)
+                .map_err(err("framerate"))?;
+            b.add_fraction(Fraction { num: 0, denom: 1 })
+                .map_err(err("framerate"))?;
+            b.add_prop(spa::SPA_FORMAT_VIDEO_maxFramerate, 0)
+                .map_err(err("maxFramerate"))?;
             let mut choice = MaybeUninit::uninit();
             b.push_choice(&mut choice, spa::SPA_CHOICE_Range, 0)
                 .map_err(err("maxFramerate choice"))?;
-            b.add_fraction(Fraction { num: fps.max(1), denom: 1 }).map_err(err("maxFramerate"))?;
-            b.add_fraction(Fraction { num: 0, denom: 1 }).map_err(err("maxFramerate"))?;
-            b.add_fraction(Fraction { num: 1000, denom: 1 }).map_err(err("maxFramerate"))?;
+            b.add_fraction(Fraction {
+                num: fps.max(1),
+                denom: 1,
+            })
+            .map_err(err("maxFramerate"))?;
+            b.add_fraction(Fraction { num: 0, denom: 1 })
+                .map_err(err("maxFramerate"))?;
+            b.add_fraction(Fraction {
+                num: 1000,
+                denom: 1,
+            })
+            .map_err(err("maxFramerate"))?;
             b.pop(&mut *choice.as_mut_ptr());
 
             if !modifiers.is_empty() {
@@ -592,9 +656,14 @@ mod pods {
         unsafe {
             let mut b = Builder::new(&mut data);
             let mut obj = MaybeUninit::uninit();
-            b.push_object(&mut obj, spa::SPA_TYPE_OBJECT_ParamBuffers, spa::SPA_PARAM_Buffers)
-                .map_err(err("push Buffers"))?;
-            b.add_prop(spa::SPA_PARAM_BUFFERS_dataType, 0).map_err(err("dataType"))?;
+            b.push_object(
+                &mut obj,
+                spa::SPA_TYPE_OBJECT_ParamBuffers,
+                spa::SPA_PARAM_Buffers,
+            )
+            .map_err(err("push Buffers"))?;
+            b.add_prop(spa::SPA_PARAM_BUFFERS_dataType, 0)
+                .map_err(err("dataType"))?;
             b.add_int(data_types).map_err(err("dataType"))?;
             b.pop(&mut *obj.as_mut_ptr());
         }
@@ -607,16 +676,27 @@ mod pods {
         unsafe {
             let mut b = Builder::new(&mut data);
             let mut obj = MaybeUninit::uninit();
-            b.push_object(&mut obj, spa::SPA_TYPE_OBJECT_ParamMeta, spa::SPA_PARAM_Meta)
-                .map_err(err("push Meta"))?;
-            b.add_prop(spa::SPA_PARAM_META_type, 0).map_err(err("meta type"))?;
-            b.add_id(Id(spa::SPA_META_Cursor)).map_err(err("meta type"))?;
-            b.add_prop(spa::SPA_PARAM_META_size, 0).map_err(err("meta size"))?;
+            b.push_object(
+                &mut obj,
+                spa::SPA_TYPE_OBJECT_ParamMeta,
+                spa::SPA_PARAM_Meta,
+            )
+            .map_err(err("push Meta"))?;
+            b.add_prop(spa::SPA_PARAM_META_type, 0)
+                .map_err(err("meta type"))?;
+            b.add_id(Id(spa::SPA_META_Cursor))
+                .map_err(err("meta type"))?;
+            b.add_prop(spa::SPA_PARAM_META_size, 0)
+                .map_err(err("meta size"))?;
             let mut choice = MaybeUninit::uninit();
-            b.push_choice(&mut choice, spa::SPA_CHOICE_Range, 0).map_err(err("meta choice"))?;
-            b.add_int(super::cursor_meta_size(64)).map_err(err("meta size"))?;
-            b.add_int(super::cursor_meta_size(1)).map_err(err("meta size"))?;
-            b.add_int(super::cursor_meta_size(256)).map_err(err("meta size"))?;
+            b.push_choice(&mut choice, spa::SPA_CHOICE_Range, 0)
+                .map_err(err("meta choice"))?;
+            b.add_int(super::cursor_meta_size(64))
+                .map_err(err("meta size"))?;
+            b.add_int(super::cursor_meta_size(1))
+                .map_err(err("meta size"))?;
+            b.add_int(super::cursor_meta_size(256))
+                .map_err(err("meta size"))?;
             b.pop(&mut *choice.as_mut_ptr());
             b.pop(&mut *obj.as_mut_ptr());
         }
@@ -679,7 +759,10 @@ fn run_pipewire_loop(
         "PipeWire: zero-copy={} render_node={:?} dmabuf formats with modifiers={}",
         zero_copy,
         render_node,
-        dmabuf_formats.iter().filter(|f| !f.modifiers.is_empty()).count()
+        dmabuf_formats
+            .iter()
+            .filter(|f| !f.modifiers.is_empty())
+            .count()
     );
 
     let negotiated = Rc::new(RefCell::new(NegotiatedFormat::default()));
@@ -1018,7 +1101,13 @@ fn run_pipewire_loop(
         let Some(spa_format) = super::dmabuf_caps::drm_to_spa_format(f.drm_format) else {
             continue;
         };
-        match pods::enum_format(spa_format, config.width, config.height, config.fps, &f.modifiers) {
+        match pods::enum_format(
+            spa_format,
+            config.width,
+            config.height,
+            config.fps,
+            &f.modifiers,
+        ) {
             Ok(p) => format_pods.push(p),
             Err(e) => log::warn!("PipeWire: building DMA-BUF format pod: {}", e),
         }
@@ -1060,17 +1149,13 @@ fn run_pipewire_loop(
 ///
 /// Returns `Some(FrameCursorMeta)` when the compositor provided `SPA_META_Cursor`
 /// data in the buffer. Returns `None` if the metadata is absent or invalid.
-fn extract_cursor_meta(
-    spa_buf: *mut pipewire::spa::sys::spa_buffer,
-) -> Option<FrameCursorMeta> {
+fn extract_cursor_meta(spa_buf: *mut pipewire::spa::sys::spa_buffer) -> Option<FrameCursorMeta> {
     if spa_buf.is_null() {
         return None;
     }
     unsafe {
-        let meta_ptr = pipewire::spa::sys::spa_buffer_find_meta(
-            spa_buf,
-            pipewire::spa::sys::SPA_META_Cursor,
-        );
+        let meta_ptr =
+            pipewire::spa::sys::spa_buffer_find_meta(spa_buf, pipewire::spa::sys::SPA_META_Cursor);
         if meta_ptr.is_null() {
             return None;
         }
@@ -1109,14 +1194,20 @@ fn extract_cursor_meta(
             ) {
                 Some((start, len)) => {
                     let src = std::slice::from_raw_parts((meta.data as *const u8).add(start), len);
-                    convert_cursor_bitmap_to_rgba(src, bitmap.format, width, height, bitmap.stride as usize)
-                        .map(|data| CursorImage {
-                            width,
-                            height,
-                            hotspot_x: hotspot_x.max(0) as u32,
-                            hotspot_y: hotspot_y.max(0) as u32,
-                            rgba_data: data,
-                        })
+                    convert_cursor_bitmap_to_rgba(
+                        src,
+                        bitmap.format,
+                        width,
+                        height,
+                        bitmap.stride as usize,
+                    )
+                    .map(|data| CursorImage {
+                        width,
+                        height,
+                        hotspot_x: hotspot_x.max(0) as u32,
+                        hotspot_y: hotspot_y.max(0) as u32,
+                        rgba_data: data,
+                    })
                 }
                 None => None,
             }
@@ -1244,19 +1335,13 @@ fn convert_cursor_bitmap_to_rgba(
                     src[px_offset],
                 ),
                 #[allow(non_upper_case_globals)]
-                SPA_VIDEO_FORMAT_BGRx => (
-                    src[px_offset + 2],
-                    src[px_offset + 1],
-                    src[px_offset],
-                    0xFF,
-                ),
+                SPA_VIDEO_FORMAT_BGRx => {
+                    (src[px_offset + 2], src[px_offset + 1], src[px_offset], 0xFF)
+                }
                 #[allow(non_upper_case_globals)]
-                SPA_VIDEO_FORMAT_RGBx => (
-                    src[px_offset],
-                    src[px_offset + 1],
-                    src[px_offset + 2],
-                    0xFF,
-                ),
+                SPA_VIDEO_FORMAT_RGBx => {
+                    (src[px_offset], src[px_offset + 1], src[px_offset + 2], 0xFF)
+                }
                 // Default: treat as RGBA
                 _ => (
                     src[px_offset],
@@ -1292,16 +1377,40 @@ mod tests {
         assert!(!bitmap_header_in_meta(size, size - header + 1));
         assert!(!bitmap_header_in_meta(size, u32::MAX));
         // Pixels past the end (wrong size, offset or stride).
-        assert_eq!(bitmap_pixels_in_meta(size, cursor, header, 64, 65, 256), None);
-        assert_eq!(bitmap_pixels_in_meta(size, cursor, header + 4, 64, 64, 256), None);
-        assert_eq!(bitmap_pixels_in_meta(size, cursor, u32::MAX, 64, 64, 256), None);
-        assert_eq!(bitmap_pixels_in_meta(size, cursor, header, 64, 64, 260), None);
+        assert_eq!(
+            bitmap_pixels_in_meta(size, cursor, header, 64, 65, 256),
+            None
+        );
+        assert_eq!(
+            bitmap_pixels_in_meta(size, cursor, header + 4, 64, 64, 256),
+            None
+        );
+        assert_eq!(
+            bitmap_pixels_in_meta(size, cursor, u32::MAX, 64, 64, 256),
+            None
+        );
+        assert_eq!(
+            bitmap_pixels_in_meta(size, cursor, header, 64, 64, 260),
+            None
+        );
         // Pixels overlapping the header, a negative or short stride, absurd sizes.
         assert_eq!(bitmap_pixels_in_meta(size, cursor, 0, 64, 64, 256), None);
-        assert_eq!(bitmap_pixels_in_meta(size, cursor, header, 64, 64, -256), None);
-        assert_eq!(bitmap_pixels_in_meta(size, cursor, header, 64, 64, 255), None);
-        assert_eq!(bitmap_pixels_in_meta(u32::MAX, cursor, header, 1 << 20, 1, 1 << 22), None);
-        assert_eq!(bitmap_pixels_in_meta(size, cursor, header, 0, 64, 256), None);
+        assert_eq!(
+            bitmap_pixels_in_meta(size, cursor, header, 64, 64, -256),
+            None
+        );
+        assert_eq!(
+            bitmap_pixels_in_meta(size, cursor, header, 64, 64, 255),
+            None
+        );
+        assert_eq!(
+            bitmap_pixels_in_meta(u32::MAX, cursor, header, 1 << 20, 1, 1 << 22),
+            None
+        );
+        assert_eq!(
+            bitmap_pixels_in_meta(size, cursor, header, 0, 64, 256),
+            None
+        );
         // The last row needs no padding.
         let tight = cursor + header + 63 * 300 + 256;
         assert!(bitmap_pixels_in_meta(tight, cursor, header, 64, 64, 300).is_some());
@@ -1317,15 +1426,27 @@ mod tests {
             convert_cursor_bitmap_to_rgba(&src, SPA_VIDEO_FORMAT_BGRA, 1, 2, 8),
             Some(vec![3, 2, 1, 4, 7, 6, 5, 8])
         );
-        assert_eq!(convert_cursor_bitmap_to_rgba(&src[..11], SPA_VIDEO_FORMAT_BGRA, 1, 2, 8), None);
-        assert_eq!(convert_cursor_bitmap_to_rgba(&src, SPA_VIDEO_FORMAT_BGRA, 3, 1, 8), None);
+        assert_eq!(
+            convert_cursor_bitmap_to_rgba(&src[..11], SPA_VIDEO_FORMAT_BGRA, 1, 2, 8),
+            None
+        );
+        assert_eq!(
+            convert_cursor_bitmap_to_rgba(&src, SPA_VIDEO_FORMAT_BGRA, 3, 1, 8),
+            None
+        );
     }
 
     #[test]
     fn shm_frames_must_hold_the_whole_picture() {
-        assert_eq!(shm_frame_stride(1280 * 4 * 720, 1280 * 4, 1280, 720), Some(5120));
+        assert_eq!(
+            shm_frame_stride(1280 * 4 * 720, 1280 * 4, 1280, 720),
+            Some(5120)
+        );
         assert_eq!(shm_frame_stride(5184 * 720, 5184, 1280, 720), Some(5184));
-        assert_eq!(shm_frame_stride(1280 * 4 * 720 - 1, 1280 * 4, 1280, 720), None);
+        assert_eq!(
+            shm_frame_stride(1280 * 4 * 720 - 1, 1280 * 4, 1280, 720),
+            None
+        );
         assert_eq!(shm_frame_stride(u32::MAX, -5120, 1280, 720), None);
         assert_eq!(shm_frame_stride(u32::MAX, 4000, 1280, 720), None);
         assert_eq!(shm_frame_stride(u32::MAX, 5120, 0, 720), None);
@@ -1335,7 +1456,8 @@ mod tests {
     fn memfd_length_is_checked_before_mapping() {
         use std::os::fd::AsRawFd;
         let f = std::fs::File::from(
-            nix::sys::memfd::memfd_create(c"lunaris-test", nix::sys::memfd::MFdFlags::empty()).unwrap(),
+            nix::sys::memfd::memfd_create(c"lunaris-test", nix::sys::memfd::MFdFlags::empty())
+                .unwrap(),
         );
         f.set_len(4096).unwrap();
         assert!(memfd_holds(f.as_raw_fd(), 4096));

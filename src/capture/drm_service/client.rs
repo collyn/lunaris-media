@@ -16,7 +16,9 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 use super::kms;
-use super::protocol::{ErrorCode, Message, StatusCode, WireCursor, WireDisplay, WireFrame, PROTOCOL_VERSION};
+use super::protocol::{
+    ErrorCode, Message, StatusCode, WireCursor, WireDisplay, WireFrame, PROTOCOL_VERSION,
+};
 use super::transport::{Conn, TransportError};
 use crate::capture::gpu_buffer::{DmaBufAuxPlanes, GpuBuffer};
 use crate::capture::{CapturedFrame, FrameCursorMeta, ScreenCapture};
@@ -51,7 +53,9 @@ impl std::fmt::Display for ClientError {
 impl From<ClientError> for MediaError {
     fn from(e: ClientError) -> Self {
         match e {
-            ClientError::Refused(m) => MediaError::PermissionDenied(format!("capture service: {}", m)),
+            ClientError::Refused(m) => {
+                MediaError::PermissionDenied(format!("capture service: {}", m))
+            }
             other => MediaError::CaptureError(other.to_string()),
         }
     }
@@ -67,13 +71,16 @@ impl ServiceClient {
     /// Connect, check that the service runs as root (or as ourselves, for
     /// tests) and exchange `Hello` + `DisplayList`.
     pub fn connect(path: &Path, timeout: Duration) -> Result<ServiceClient, ClientError> {
-        let conn = Conn::connect(path).map_err(|e| ClientError::Unavailable(format!("{}: {}", path.display(), e)))?;
+        let conn = Conn::connect(path)
+            .map_err(|e| ClientError::Unavailable(format!("{}: {}", path.display(), e)))?;
         Self::handshake(conn, timeout)
     }
 
     /// Handshake over an already connected socket.
     pub fn handshake(conn: Conn, timeout: Duration) -> Result<ServiceClient, ClientError> {
-        let cred = conn.peer_cred().map_err(|e| ClientError::Unavailable(e.to_string()))?;
+        let cred = conn
+            .peer_cred()
+            .map_err(|e| ClientError::Unavailable(e.to_string()))?;
         // SAFETY: getuid has no preconditions.
         let me = unsafe { libc::getuid() };
         if cred.uid != 0 && cred.uid != me {
@@ -85,32 +92,57 @@ impl ServiceClient {
         let _ = conn.set_send_timeout(Duration::from_secs(2));
         // A refusing service may already have answered and closed; read its
         // answer even if this send fails.
-        let sent = conn.send(&Message::Hello { version: PROTOCOL_VERSION }, &[]);
+        let sent = conn.send(
+            &Message::Hello {
+                version: PROTOCOL_VERSION,
+            },
+            &[],
+        );
         let mut displays = None;
         let mut hello = false;
         while displays.is_none() {
             match conn.recv(Some(timeout)) {
-                Ok(Some((Message::Hello { version }, _))) if version == PROTOCOL_VERSION => hello = true,
+                Ok(Some((Message::Hello { version }, _))) if version == PROTOCOL_VERSION => {
+                    hello = true
+                }
                 Ok(Some((Message::Hello { version }, _))) => {
-                    return Err(ClientError::Protocol(format!("service speaks version {}", version)))
+                    return Err(ClientError::Protocol(format!(
+                        "service speaks version {}",
+                        version
+                    )))
                 }
                 Ok(Some((Message::DisplayList(list), _))) if hello => displays = Some(list),
-                Ok(Some((Message::Error { code: ErrorCode::Unauthorized, message }, _))) => {
-                    return Err(ClientError::Refused(message))
+                Ok(Some((
+                    Message::Error {
+                        code: ErrorCode::Unauthorized,
+                        message,
+                    },
+                    _,
+                ))) => return Err(ClientError::Refused(message)),
+                Ok(Some((Message::Error { message, .. }, _))) => {
+                    return Err(ClientError::Protocol(message))
                 }
-                Ok(Some((Message::Error { message, .. }, _))) => return Err(ClientError::Protocol(message)),
                 Ok(Some((other, _))) => {
-                    return Err(ClientError::Protocol(format!("unexpected {:?} during handshake", other.kind())))
+                    return Err(ClientError::Protocol(format!(
+                        "unexpected {:?} during handshake",
+                        other.kind()
+                    )))
                 }
                 Ok(None) => return Err(ClientError::Unavailable("no answer".into())),
                 Err(TransportError::Closed) => {
-                    let why = sent.err().map(|e| e.to_string()).unwrap_or_else(|| "connection closed".into());
+                    let why = sent
+                        .err()
+                        .map(|e| e.to_string())
+                        .unwrap_or_else(|| "connection closed".into());
                     return Err(ClientError::Unavailable(why));
                 }
                 Err(e) => return Err(ClientError::Protocol(e.to_string())),
             }
         }
-        Ok(ServiceClient { conn: Arc::new(conn), displays: displays.unwrap_or_default() })
+        Ok(ServiceClient {
+            conn: Arc::new(conn),
+            displays: displays.unwrap_or_default(),
+        })
     }
 }
 
@@ -165,15 +197,25 @@ pub enum FrameRejection {
 /// compressed (DCC/CCS) scan-out buffers do; further planes become
 /// `aux_planes`. A crop of a linear framebuffer is applied through the
 /// offset, other crops show the whole framebuffer.
-pub fn captured_frame(frame: &WireFrame, mut fds: Vec<OwnedFd>) -> Result<CapturedFrame, FrameRejection> {
+pub fn captured_frame(
+    frame: &WireFrame,
+    mut fds: Vec<OwnedFd>,
+) -> Result<CapturedFrame, FrameRejection> {
     if frame.planes.is_empty() || fds.len() != 1 || frame.planes.iter().any(|p| p.fd_index != 0) {
         return Err(FrameRejection::MultiPlane(frame.planes.len()));
     }
-    let aux: Vec<(u32, u32)> = frame.planes[1..].iter().map(|p| (p.offset, p.stride)).collect();
-    let aux_planes = DmaBufAuxPlanes::from_slice(&aux).ok_or(FrameRejection::MultiPlane(frame.planes.len()))?;
+    let aux: Vec<(u32, u32)> = frame.planes[1..]
+        .iter()
+        .map(|p| (p.offset, p.stride))
+        .collect();
+    let aux_planes =
+        DmaBufAuxPlanes::from_slice(&aux).ok_or(FrameRejection::MultiPlane(frame.planes.len()))?;
     let fd = fds.pop().ok_or(FrameRejection::MissingFd)?;
     let plane = frame.planes[0];
-    let full = frame.crop_x == 0 && frame.crop_y == 0 && frame.crop_w == frame.width && frame.crop_h == frame.height;
+    let full = frame.crop_x == 0
+        && frame.crop_y == 0
+        && frame.crop_w == frame.width
+        && frame.crop_h == frame.height;
     let (mut offset, mut width, mut height) = (plane.offset, frame.width, frame.height);
     if !full && frame.modifier == kms::MOD_LINEAR && aux_planes.count == 0 {
         offset = offset
@@ -188,7 +230,11 @@ pub fn captured_frame(frame: &WireFrame, mut fds: Vec<OwnedFd>) -> Result<Captur
     let end = unsafe { libc::lseek(raw, 0, libc::SEEK_END) };
     // SAFETY: rewinding the same descriptor.
     unsafe { libc::lseek(raw, 0, libc::SEEK_SET) };
-    let size = if end > 0 { end as usize } else { plane.stride as usize * frame.height as usize };
+    let size = if end > 0 {
+        end as usize
+    } else {
+        plane.stride as usize * frame.height as usize
+    };
     Ok(CapturedFrame {
         buffer: GpuBuffer::DmaBuf {
             fd: raw,
@@ -275,7 +321,12 @@ impl Hotspots {
     const STALE: Duration = Duration::from_millis(1500);
 
     /// The meta for `c`: its own hotspot when KMS has one, else this one.
-    fn meta(&mut self, c: &WireCursor, display: (u32, u32), encoded: (u32, u32)) -> FrameCursorMeta {
+    fn meta(
+        &mut self,
+        c: &WireCursor,
+        display: (u32, u32),
+        encoded: (u32, u32),
+    ) -> FrameCursorMeta {
         if c.hot_x != 0 || c.hot_y != 0 {
             self.last = None;
             return cursor_meta(c, display, encoded);
@@ -284,10 +335,20 @@ impl Hotspots {
             self.width = c.width;
             self.height = c.height;
             self.key = picture_key(c.width, c.height, rgba);
-            self.hot = self.learned.get(&self.key).copied().unwrap_or_else(|| first_opaque(c.width, c.height, rgba));
+            self.hot = self
+                .learned
+                .get(&self.key)
+                .copied()
+                .unwrap_or_else(|| first_opaque(c.width, c.height, rgba));
             self.image = Some(rgba.clone());
         }
-        self.last = Some((WireCursor { image: None, ..c.clone() }, std::time::Instant::now()));
+        self.last = Some((
+            WireCursor {
+                image: None,
+                ..c.clone()
+            },
+            std::time::Instant::now(),
+        ));
         cursor_meta_with(c, self.hot, c.image.as_ref(), display, encoded)
     }
 
@@ -302,23 +363,44 @@ impl Hotspots {
             return None;
         }
         self.checked = Some(at);
-        if at.elapsed() > Self::STALE || seen_at < at || !c.visible || display.0 == 0 || display.1 == 0 {
+        if at.elapsed() > Self::STALE
+            || seen_at < at
+            || !c.visible
+            || display.0 == 0
+            || display.1 == 0
+        {
             return None;
         }
         let seen = hotspot_from(fx, fy, display, (c.x, c.y), (self.width, self.height))?;
         if seen == self.hot {
             return None;
         }
-        log::debug!("capture service: cursor hotspot {:?} (was {:?})", seen, self.hot);
+        log::debug!(
+            "capture service: cursor hotspot {:?} (was {:?})",
+            seen,
+            self.hot
+        );
         self.hot = seen;
         self.learned.insert(self.key, seen);
-        Some(cursor_meta_with(&c, seen, self.image.as_ref(), display, encoded))
+        Some(cursor_meta_with(
+            &c,
+            seen,
+            self.image.as_ref(),
+            display,
+            encoded,
+        ))
     }
 }
 
 /// Pointer (`fx`, `fy` of the display) minus the image's corner, when that
 /// is inside the image.
-fn hotspot_from(fx: f64, fy: f64, display: (u32, u32), corner: (i32, i32), size: (u32, u32)) -> Option<(i32, i32)> {
+fn hotspot_from(
+    fx: f64,
+    fy: f64,
+    display: (u32, u32),
+    corner: (i32, i32),
+    size: (u32, u32),
+) -> Option<(i32, i32)> {
     let px = (fx * display.0 as f64).floor() as i32;
     let py = (fy * display.1 as f64).floor() as i32;
     let hot = (px - corner.0, py - corner.1);
@@ -411,7 +493,10 @@ impl DrmServiceCapture {
             socket,
             displays: client.displays.clone(),
             client: Some(client),
-            shared: Arc::new(Shared { conn: Mutex::new(None), shutdown: AtomicBool::new(false) }),
+            shared: Arc::new(Shared {
+                conn: Mutex::new(None),
+                shutdown: AtomicBool::new(false),
+            }),
             frame_rx: None,
             reader: None,
             capturing: false,
@@ -433,8 +518,18 @@ impl DrmServiceCapture {
         }
         // Unknown layout (no kscreen-doctor/xrandr names): assume the
         // displays sit left to right in the service's order.
-        let x: u32 = self.displays.iter().take_while(|o| o.id != d.id).map(|o| o.width).sum();
-        crate::input::ScreenRegion { x: x as i32, y: 0, width: d.width as i32, height: d.height as i32 }
+        let x: u32 = self
+            .displays
+            .iter()
+            .take_while(|o| o.id != d.id)
+            .map(|o| o.width)
+            .sum();
+        crate::input::ScreenRegion {
+            x: x as i32,
+            y: 0,
+            width: d.width as i32,
+            height: d.height as i32,
+        }
     }
 
     fn pick(&self, display_id: &str) -> Option<WireDisplay> {
@@ -442,9 +537,10 @@ impl DrmServiceCapture {
             .iter()
             .find(|d| display_info_id(d) == display_id || d.name == display_id)
             .or_else(|| {
-                self.displays
-                    .iter()
-                    .find(|d| crate::input::desktop_output_named(&d.name).is_some_and(|r| r.x == 0 && r.y == 0))
+                self.displays.iter().find(|d| {
+                    crate::input::desktop_output_named(&d.name)
+                        .is_some_and(|r| r.x == 0 && r.y == 0)
+                })
             })
             .or_else(|| self.displays.first())
             .cloned()
@@ -494,9 +590,16 @@ enum Follow {
 
 fn follow_display(list: &[WireDisplay], current: &WireDisplay, lost: bool) -> Follow {
     if let Some(d) = list.iter().find(|d| d.id == current.id) {
-        return if lost { Follow::Restart(d.clone()) } else { Follow::Same(d.clone()) };
+        return if lost {
+            Follow::Restart(d.clone())
+        } else {
+            Follow::Same(d.clone())
+        };
     }
-    match list.iter().find(|d| d.name == current.name && d.card == current.card) {
+    match list
+        .iter()
+        .find(|d| d.name == current.name && d.card == current.card)
+    {
         Some(d) => Follow::Restart(d.clone()),
         None => Follow::Missing,
     }
@@ -541,7 +644,9 @@ fn reader_loop(mut ctx: ReaderCtx, mut conn: Arc<Conn>) {
                 match captured_frame(&f, fds) {
                     Ok(frame) => match ctx.tx.try_send(Incoming { frame, seq: f.seq }) {
                         Ok(()) => {}
-                        Err(mpsc::error::TrySendError::Full(dropped)) => ctx.shared.ack(dropped.seq),
+                        Err(mpsc::error::TrySendError::Full(dropped)) => {
+                            ctx.shared.ack(dropped.seq)
+                        }
                         Err(mpsc::error::TrySendError::Closed(_)) => return,
                     },
                     Err(why) => {
@@ -561,24 +666,35 @@ fn reader_loop(mut ctx: ReaderCtx, mut conn: Arc<Conn>) {
             }
             Ok(Some((Message::Cursor(c), _))) => {
                 if c.display_id == ctx.display.id {
-                    let meta = hotspots.meta(&c, (ctx.display.width, ctx.display.height), ctx.encoded);
+                    let meta =
+                        hotspots.meta(&c, (ctx.display.width, ctx.display.height), ctx.encoded);
                     crate::capture::linux_wayland::publish_cursor(&meta);
                 }
             }
             Ok(Some((Message::Status { display_id, code }, _))) => {
                 if display_id == ctx.display.id || display_id == 0 {
                     match code {
-                        StatusCode::NoFramebuffer => log::info!("capture service: {} is off/blanked", ctx.display.name),
-                        StatusCode::Paused => log::info!("capture service: paused (this session is not active)"),
-                        StatusCode::Active => log::info!("capture service: {} streams again", ctx.display.name),
+                        StatusCode::NoFramebuffer => {
+                            log::info!("capture service: {} is off/blanked", ctx.display.name)
+                        }
+                        StatusCode::Paused => {
+                            log::info!("capture service: paused (this session is not active)")
+                        }
+                        StatusCode::Active => {
+                            log::info!("capture service: {} streams again", ctx.display.name)
+                        }
                         StatusCode::Gone => {
-                            log::warn!("capture service: {} is gone; waiting for it to come back", ctx.display.name);
+                            log::warn!(
+                                "capture service: {} is gone; waiting for it to come back",
+                                ctx.display.name
+                            );
                             lost = true;
                         }
                     }
                 }
             }
-            Ok(Some((Message::DisplaysChanged(list), _))) | Ok(Some((Message::DisplayList(list), _))) => {
+            Ok(Some((Message::DisplaysChanged(list), _)))
+            | Ok(Some((Message::DisplayList(list), _))) => {
                 match follow_display(&list, &ctx.display, lost) {
                     Follow::Same(d) => ctx.display = d,
                     Follow::Restart(d) => {
@@ -610,7 +726,9 @@ fn reader_loop(mut ctx: ReaderCtx, mut conn: Arc<Conn>) {
                     if ctx.shared.shutdown.load(Ordering::SeqCst) {
                         return;
                     }
-                    let Ok(client) = ServiceClient::connect(&ctx.socket, Duration::from_millis(1500)) else {
+                    let Ok(client) =
+                        ServiceClient::connect(&ctx.socket, Duration::from_millis(1500))
+                    else {
                         continue;
                     };
                     let Some(d) = client
@@ -672,14 +790,19 @@ impl ScreenCapture for DrmServiceCapture {
         // No display lit (all switched off to save power): the session
         // waking the screen brings one within a second or two.
         if self.displays.is_empty() {
-            log::info!("capture service: no display is on; waiting up to {:?} for one", WAIT_FOR_DISPLAY);
+            log::info!(
+                "capture service: no display is on; waiting up to {:?} for one",
+                WAIT_FOR_DISPLAY
+            );
             let until = std::time::Instant::now() + WAIT_FOR_DISPLAY;
             while self.displays.is_empty() && std::time::Instant::now() < until {
                 tokio::time::sleep(Duration::from_millis(400)).await;
                 let socket = self.socket.clone();
-                let fresh = tokio::task::spawn_blocking(move || ServiceClient::connect(&socket, Duration::from_millis(1500)))
-                    .await
-                    .map_err(|e| MediaError::CaptureError(e.to_string()))??;
+                let fresh = tokio::task::spawn_blocking(move || {
+                    ServiceClient::connect(&socket, Duration::from_millis(1500))
+                })
+                .await
+                .map_err(|e| MediaError::CaptureError(e.to_string()))??;
                 self.displays = fresh.displays.clone();
                 client = fresh;
             }
@@ -689,7 +812,12 @@ impl ScreenCapture for DrmServiceCapture {
 
         match kms::render_node_for_card(Path::new("/sys"), &display.card) {
             Some(node) => {
-                log::info!("capture service: {} is on {} ({})", display.name, display.card, node);
+                log::info!(
+                    "capture service: {} is on {} ({})",
+                    display.name,
+                    display.card,
+                    node
+                );
                 crate::capture::dmabuf_caps::set_capture_render_node(Some(node));
             }
             None => log::warn!("capture service: no render node for {}", display.card),
@@ -702,7 +830,10 @@ impl ScreenCapture for DrmServiceCapture {
             .send(&start_msg(&display, self.fps), &[])
             .map_err(|e| MediaError::CaptureError(format!("capture service: {}", e)))?;
         let (tx, rx) = mpsc::channel(CHANNEL_CAPACITY);
-        self.shared = Arc::new(Shared { conn: Mutex::new(Some(client.conn.clone())), shutdown: AtomicBool::new(false) });
+        self.shared = Arc::new(Shared {
+            conn: Mutex::new(Some(client.conn.clone())),
+            shutdown: AtomicBool::new(false),
+        });
         let ctx = ReaderCtx {
             socket: self.socket.clone(),
             shared: self.shared.clone(),
@@ -750,17 +881,30 @@ impl ScreenCapture for DrmServiceCapture {
         } else {
             (self.next_due + interval / 8).saturating_duration_since(std::time::Instant::now())
         };
-        let rx = self.frame_rx.as_mut().ok_or(MediaError::CaptureNotStarted)?;
+        let rx = self
+            .frame_rx
+            .as_mut()
+            .ok_or(MediaError::CaptureNotStarted)?;
         let received = tokio::time::timeout(wait, rx.recv()).await;
         let mut incoming = match received {
             Ok(Some(i)) => i,
-            Ok(None) => return Err(MediaError::CaptureError("capture service connection ended".into())),
+            Ok(None) => {
+                return Err(MediaError::CaptureError(
+                    "capture service connection ended".into(),
+                ))
+            }
             Err(_) => {
                 // Unchanged, off or paused: let the pipeline repeat the last
                 // picture.
                 self.advance_due(interval);
                 return Ok(CapturedFrame {
-                    buffer: GpuBuffer::CpuBuffer { data: Vec::new(), stride: 0, format: PixelFormat::BGRA, width: 0, height: 0 },
+                    buffer: GpuBuffer::CpuBuffer {
+                        data: Vec::new(),
+                        stride: 0,
+                        format: PixelFormat::BGRA,
+                        width: 0,
+                        height: 0,
+                    },
                     timestamp_us: 0,
                     width: 0,
                     height: 0,
@@ -819,7 +963,11 @@ impl Drop for DrmServiceCapture {
 
 /// [`DrmServiceCapture::advance_due`]: when the frame after one returned at
 /// `now` is due, given that this one was due at `due`.
-fn next_due_after(due: std::time::Instant, now: std::time::Instant, interval: Duration) -> std::time::Instant {
+fn next_due_after(
+    due: std::time::Instant,
+    now: std::time::Instant,
+    interval: Duration,
+) -> std::time::Instant {
     let base = if due + interval < now { now } else { due };
     (base + interval).min(now + 2 * interval)
 }
@@ -863,7 +1011,10 @@ mod pacing_tests {
     fn uneven_pictures_do_not_push_the_rate_over_the_cap() {
         // 60 fps content on a 75 Hz display: 4 of every 5 vblanks.
         let vb = 1000.0 / 74.972;
-        let arrivals: Vec<f64> = (0..400).filter(|n| n % 5 != 4).map(|n| n as f64 * vb).collect();
+        let arrivals: Vec<f64> = (0..400)
+            .filter(|n| n % 5 != 4)
+            .map(|n| n as f64 * vb)
+            .collect();
         let r = rate(&arrivals, 5.0);
         assert!((58.0..=61.5).contains(&r), "{}", r);
     }
@@ -871,7 +1022,10 @@ mod pacing_tests {
     #[test]
     fn half_moving_screen_is_filled_up_to_the_rate() {
         // Moving for 0.5 s, still for 0.5 s.
-        let arrivals: Vec<f64> = (0..300).map(|n| n as f64 * 1000.0 / 60.0).filter(|ms| (ms / 500.0) as u32 % 2 == 0).collect();
+        let arrivals: Vec<f64> = (0..300)
+            .map(|n| n as f64 * 1000.0 / 60.0)
+            .filter(|ms| (ms / 500.0) as u32 % 2 == 0)
+            .collect();
         let r = rate(&arrivals, 5.0);
         assert!((58.0..=61.5).contains(&r), "{}", r);
     }
@@ -882,17 +1036,41 @@ mod follow_tests {
     use super::*;
 
     fn d(id: u64, name: &str) -> WireDisplay {
-        WireDisplay { id, card: "card1".into(), connector_id: id as u32, crtc_id: 1, name: name.into(), x: 0, y: 0, width: 10, height: 10, refresh_mhz: 60_000, flags: 0 }
+        WireDisplay {
+            id,
+            card: "card1".into(),
+            connector_id: id as u32,
+            crtc_id: 1,
+            name: name.into(),
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+            refresh_mhz: 60_000,
+            flags: 0,
+        }
     }
 
     #[test]
     fn a_display_back_after_it_was_gone_is_started_again() {
         let dp = d(1, "DP-1");
-        assert_eq!(follow_display(&[dp.clone()], &dp, false), Follow::Same(dp.clone()));
-        assert_eq!(follow_display(&[dp.clone()], &dp, true), Follow::Restart(dp.clone()));
-        assert_eq!(follow_display(&[d(2, "HDMI-A-1")], &dp, true), Follow::Missing);
+        assert_eq!(
+            follow_display(&[dp.clone()], &dp, false),
+            Follow::Same(dp.clone())
+        );
+        assert_eq!(
+            follow_display(&[dp.clone()], &dp, true),
+            Follow::Restart(dp.clone())
+        );
+        assert_eq!(
+            follow_display(&[d(2, "HDMI-A-1")], &dp, true),
+            Follow::Missing
+        );
         // Re-plugged under a new id.
-        assert_eq!(follow_display(&[d(7, "DP-1")], &dp, false), Follow::Restart(d(7, "DP-1")));
+        assert_eq!(
+            follow_display(&[d(7, "DP-1")], &dp, false),
+            Follow::Restart(d(7, "DP-1"))
+        );
     }
 }
 
@@ -913,7 +1091,18 @@ mod hotspot_tests {
     }
 
     fn report(x: i32, y: i32, image: Option<Vec<u8>>) -> WireCursor {
-        WireCursor { display_id: 1, visible: true, x, y, hot_x: 0, hot_y: 0, width: 32, height: 32, generation: 1, image }
+        WireCursor {
+            display_id: 1,
+            visible: true,
+            x,
+            y,
+            hot_x: 0,
+            hot_y: 0,
+            width: 32,
+            height: 32,
+            generation: 1,
+            image,
+        }
     }
 
     #[test]
@@ -922,10 +1111,17 @@ mod hotspot_tests {
         assert_eq!(first_opaque(2, 2, &[0; 16]), (0, 0));
         let mut h = Hotspots::default();
         let meta = h.meta(&report(100, 200, Some(arrow())), (1920, 1080), (1920, 1080));
-        assert_eq!((meta.x, meta.y, meta.hotspot_x, meta.hotspot_y), (104, 203, 4, 3));
+        assert_eq!(
+            (meta.x, meta.y, meta.hotspot_x, meta.hotspot_y),
+            (104, 203, 4, 3)
+        );
         assert_eq!(meta.image.unwrap().hotspot_x, 4);
         // A KMS that knows the hotspot (a virtual GPU) is believed.
-        let known = WireCursor { hot_x: 7, hot_y: 9, ..report(100, 200, Some(arrow())) };
+        let known = WireCursor {
+            hot_x: 7,
+            hot_y: 9,
+            ..report(100, 200, Some(arrow()))
+        };
         let meta = h.meta(&known, (1920, 1080), (1920, 1080));
         assert_eq!((meta.x, meta.y), (107, 209));
     }
@@ -934,10 +1130,37 @@ mod hotspot_tests {
     fn the_pointer_inside_the_picture_is_its_hotspot() {
         // Pointer at pixel (960, 540) of 1920x1080, image corner (952, 532).
         let f = |p: f64, size: f64| (p + 0.5) / size;
-        assert_eq!(hotspot_from(f(960.0, 1920.0), f(540.0, 1080.0), (1920, 1080), (952, 532), (32, 32)), Some((8, 8)));
+        assert_eq!(
+            hotspot_from(
+                f(960.0, 1920.0),
+                f(540.0, 1080.0),
+                (1920, 1080),
+                (952, 532),
+                (32, 32)
+            ),
+            Some((8, 8))
+        );
         // Outside the picture: something else moved the pointer.
-        assert_eq!(hotspot_from(f(960.0, 1920.0), f(540.0, 1080.0), (1920, 1080), (900, 532), (32, 32)), None);
-        assert_eq!(hotspot_from(f(960.0, 1920.0), f(540.0, 1080.0), (1920, 1080), (961, 532), (32, 32)), None);
+        assert_eq!(
+            hotspot_from(
+                f(960.0, 1920.0),
+                f(540.0, 1080.0),
+                (1920, 1080),
+                (900, 532),
+                (32, 32)
+            ),
+            None
+        );
+        assert_eq!(
+            hotspot_from(
+                f(960.0, 1920.0),
+                f(540.0, 1080.0),
+                (1920, 1080),
+                (961, 532),
+                (32, 32)
+            ),
+            None
+        );
     }
 
     #[test]
@@ -948,7 +1171,10 @@ mod hotspot_tests {
         h.meta(&report(480, 480, Some(arrow())), display, display);
         // The viewer puts the pointer at (512, 510); the plane moves after it
         // (its corner at (500, 500)).
-        crate::input::note_absolute_pointer_for_tests(Some(((512.0 + 0.5) / 1920.0, (510.0 + 0.5) / 1080.0)));
+        crate::input::note_absolute_pointer_for_tests(Some((
+            (512.0 + 0.5) / 1920.0,
+            (510.0 + 0.5) / 1080.0,
+        )));
         std::thread::sleep(Duration::from_millis(2));
         let moved = h.meta(&report(500, 500, None), display, display);
         assert_eq!((moved.hotspot_x, moved.hotspot_y), (4, 3));
@@ -956,9 +1182,15 @@ mod hotspot_tests {
         assert!(h.settle(display, display).is_none());
         std::thread::sleep(Hotspots::SETTLED + Duration::from_millis(10));
         let learned = h.settle(display, display).expect("learned");
-        assert_eq!((learned.x, learned.y, learned.hotspot_x, learned.hotspot_y), (512, 510, 12, 10));
+        assert_eq!(
+            (learned.x, learned.y, learned.hotspot_x, learned.hotspot_y),
+            (512, 510, 12, 10)
+        );
         // The picture goes out again, with it.
-        assert_eq!(learned.image.as_ref().map(|i| (i.hotspot_x, i.hotspot_y)), Some((12, 10)));
+        assert_eq!(
+            learned.image.as_ref().map(|i| (i.hotspot_x, i.hotspot_y)),
+            Some((12, 10))
+        );
         // Each move is looked at once.
         assert!(h.settle(display, display).is_none());
         // The same picture later: what was learned.
@@ -973,7 +1205,10 @@ mod hotspot_tests {
         let mut h = Hotspots::default();
         h.meta(&report(100, 100, Some(arrow())), (1920, 1080), (1920, 1080));
         std::thread::sleep(Duration::from_millis(2));
-        crate::input::note_absolute_pointer_for_tests(Some(((105.0 + 0.5) / 1920.0, (105.0 + 0.5) / 1080.0)));
+        crate::input::note_absolute_pointer_for_tests(Some((
+            (105.0 + 0.5) / 1920.0,
+            (105.0 + 0.5) / 1080.0,
+        )));
         std::thread::sleep(Hotspots::SETTLED + Duration::from_millis(10));
         assert!(h.settle((1920, 1080), (1920, 1080)).is_none());
         crate::input::note_absolute_pointer_for_tests(None);

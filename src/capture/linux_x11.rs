@@ -64,7 +64,11 @@ unsafe extern "C" fn trap_x_error(
     _display: *mut xlib::Display,
     event: *mut xlib::XErrorEvent,
 ) -> c_int {
-    let code = if event.is_null() { 0 } else { (*event).error_code };
+    let code = if event.is_null() {
+        0
+    } else {
+        (*event).error_code
+    };
     // 0 is "no error"; keep any error visible even if a code were 0.
     TRAPPED_X_ERROR.store(code.max(1), Ordering::Relaxed);
     0
@@ -311,7 +315,10 @@ impl X11Capture {
             self.height,
             self.capture_x,
             self.capture_y,
-            output.map_or_else(|| "whole screen".to_string(), |(id, ..)| format!("output '{id}'")),
+            output.map_or_else(
+                || "whole screen".to_string(),
+                |(id, ..)| format!("output '{id}'")
+            ),
             root_w,
             root_h
         );
@@ -829,7 +836,10 @@ impl ScreenCapture for X11Capture {
         if bpp != Some(32) {
             return Err(MediaError::CaptureError(format!(
                 "X11 capture needs a 24-bit or 32-bit screen (32 bits per pixel), this one has {}",
-                bpp.map_or_else(|| "an unknown format".to_string(), |b| format!("{b} bits per pixel"))
+                bpp.map_or_else(
+                    || "an unknown format".to_string(),
+                    |b| format!("{b} bits per pixel")
+                )
             )));
         }
 
@@ -946,7 +956,8 @@ unsafe fn draw_cursor(
             if alpha == 255 {
                 dst.copy_from_slice(&[blue as u8, green as u8, red as u8]);
             } else {
-                let blend = |src: u32, dst: u8| ((src * alpha + dst as u32 * (255 - alpha)) / 255) as u8;
+                let blend =
+                    |src: u32, dst: u8| ((src * alpha + dst as u32 * (255 - alpha)) / 255) as u8;
                 dst[0] = blend(blue, dst[0]);
                 dst[1] = blend(green, dst[1]);
                 dst[2] = blend(red, dst[2]);
@@ -989,13 +1000,28 @@ DP-2 connected 1920x1080+3840+0 (normal left inverted right x axis y axis) 530mm
     #[test]
     fn capture_area_is_cut_to_the_root_window() {
         // Inside: unchanged.
-        assert_eq!(clamp_to_root(0, 0, 1280, 720, 1280, 720), Some((0, 0, 1280, 720)));
-        assert_eq!(clamp_to_root(1920, 0, 1920, 1080, 3840, 1080), Some((1920, 0, 1920, 1080)));
+        assert_eq!(
+            clamp_to_root(0, 0, 1280, 720, 1280, 720),
+            Some((0, 0, 1280, 720))
+        );
+        assert_eq!(
+            clamp_to_root(1920, 0, 1920, 1080, 3840, 1080),
+            Some((1920, 0, 1920, 1080))
+        );
         // Past the right and bottom edges (a screen that shrank).
-        assert_eq!(clamp_to_root(0, 0, 3840, 2160, 1280, 720), Some((0, 0, 1280, 720)));
-        assert_eq!(clamp_to_root(1000, 500, 1920, 1080, 1280, 720), Some((1000, 500, 280, 220)));
+        assert_eq!(
+            clamp_to_root(0, 0, 3840, 2160, 1280, 720),
+            Some((0, 0, 1280, 720))
+        );
+        assert_eq!(
+            clamp_to_root(1000, 500, 1920, 1080, 1280, 720),
+            Some((1000, 500, 280, 220))
+        );
         // A negative offset.
-        assert_eq!(clamp_to_root(-100, -10, 300, 100, 1280, 720), Some((0, 0, 200, 90)));
+        assert_eq!(
+            clamp_to_root(-100, -10, 300, 100, 1280, 720),
+            Some((0, 0, 200, 90))
+        );
         // Off the root window altogether.
         assert_eq!(clamp_to_root(1280, 0, 1920, 1080, 1280, 720), None);
         assert_eq!(clamp_to_root(i32::MAX, 0, u32::MAX, 1, 1280, 720), None);
@@ -1022,7 +1048,10 @@ DP-2 connected 1920x1080+3840+0 (normal left inverted right x axis y axis) 530mm
         let src: Vec<u8> = (0..24).collect();
         let mut dst = Vec::new();
         copy_image_rows(&src, 12, 2, 2, &mut dst).unwrap();
-        assert_eq!(dst, [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18, 19]);
+        assert_eq!(
+            dst,
+            [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18, 19]
+        );
         // The last row does not need its padding.
         copy_image_rows(&src[..20], 12, 2, 2, &mut dst).unwrap();
         // Too short, or rows shorter than a line of pixels.
@@ -1041,10 +1070,14 @@ DP-2 connected 1920x1080+3840+0 (normal left inverted right x axis y axis) 530mm
     #[test]
     #[ignore = "needs an X server (Xvfb) on DISPLAY"]
     fn xvfb_capture() {
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         rt.block_on(async {
             let mut cap = X11Capture::new().expect("open DISPLAY");
-            let depth = unsafe { xlib::XDefaultDepth(cap.display, xlib::XDefaultScreen(cap.display)) };
+            let depth =
+                unsafe { xlib::XDefaultDepth(cap.display, xlib::XDefaultScreen(cap.display)) };
             let (root_w, root_h) = {
                 let _lock = crate::X11_MUTEX.lock().unwrap();
                 cap.root_size().unwrap()
@@ -1072,7 +1105,10 @@ DP-2 connected 1920x1080+3840+0 (normal left inverted right x axis y axis) 530mm
 
             // The segment is the owner's alone.
             let mut ds: libc::shmid_ds = unsafe { std::mem::zeroed() };
-            assert_eq!(unsafe { libc::shmctl(cap.shm_info.shmid, libc::IPC_STAT, &mut ds) }, 0);
+            assert_eq!(
+                unsafe { libc::shmctl(cap.shm_info.shmid, libc::IPC_STAT, &mut ds) },
+                0
+            );
             assert_eq!(ds.shm_perm.mode & 0o777, 0o600);
 
             for _ in 0..3 {

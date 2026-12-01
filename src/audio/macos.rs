@@ -12,7 +12,9 @@ use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
-use objc2_core_audio_types::{kAudioFormatFlagIsFloat, kAudioFormatFlagIsNonInterleaved, AudioBuffer, AudioBufferList};
+use objc2_core_audio_types::{
+    kAudioFormatFlagIsFloat, kAudioFormatFlagIsNonInterleaved, AudioBuffer, AudioBufferList,
+};
 use objc2_core_media::{CMAudioFormatDescriptionGetStreamBasicDescription, CMSampleBuffer, CMTime};
 use objc2_foundation::{NSArray, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
@@ -48,12 +50,17 @@ impl Encoding {
                     out.truncate(len);
                     self.sent += 1;
                     if self.sent % 500 == 1 {
-                        log::debug!("macOS sound: {} Opus frames so far ({} bytes this one)", self.sent, len);
+                        log::debug!(
+                            "macOS sound: {} Opus frames so far ({} bytes this one)",
+                            self.sent,
+                            len
+                        );
                     }
                     let _ = self.tx.try_send(EncodedAudioFrame {
                         data: out,
                         pts: self.started.elapsed().as_micros() as u64,
-                        duration: self.frame_samples as u64 * 1_000_000 / u64::from(self.sample_rate),
+                        duration: self.frame_samples as u64 * 1_000_000
+                            / u64::from(self.sample_rate),
                         sample_rate: self.sample_rate,
                         channels: self.channels,
                     });
@@ -76,12 +83,22 @@ fn interleaved_samples(sample: &CMSampleBuffer, channels: usize) -> Option<Vec<f
     let asbd = unsafe { CMAudioFormatDescriptionGetStreamBasicDescription(&format).as_ref() }?;
     if asbd.mBitsPerChannel != 32 || asbd.mFormatFlags & kAudioFormatFlagIsFloat == 0 {
         static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| log::warn!("macOS sound: unexpected sample format ({} bits, flags 0x{:x})", asbd.mBitsPerChannel, asbd.mFormatFlags));
+        ONCE.call_once(|| {
+            log::warn!(
+                "macOS sound: unexpected sample format ({} bits, flags 0x{:x})",
+                asbd.mBitsPerChannel,
+                asbd.mFormatFlags
+            )
+        });
         return None;
     }
     let have = (asbd.mChannelsPerFrame as usize).max(1);
     let planar = asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0;
-    let (n_buffers, per_buffer) = if planar { (have, frames) } else { (1, frames * have) };
+    let (n_buffers, per_buffer) = if planar {
+        (have, frames)
+    } else {
+        (1, frames * have)
+    };
     let mut planes: Vec<Vec<f32>> = vec![vec![0f32; per_buffer]; n_buffers];
     // An AudioBufferList with room for n_buffers entries.
     let header = std::mem::size_of::<AudioBufferList>() - std::mem::size_of::<AudioBuffer>();
@@ -99,15 +116,23 @@ fn interleaved_samples(sample: &CMSampleBuffer, channels: usize) -> Option<Vec<f
             });
         }
     }
-    let status = unsafe { sample.copy_pcm_data_into_audio_buffer_list(0, frames as i32, std::ptr::NonNull::new(list)?) };
+    let status = unsafe {
+        sample.copy_pcm_data_into_audio_buffer_list(0, frames as i32, std::ptr::NonNull::new(list)?)
+    };
     if status != 0 {
         static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| log::warn!("macOS sound: the samples could not be read (CoreMedia status {status})"));
+        ONCE.call_once(|| {
+            log::warn!("macOS sound: the samples could not be read (CoreMedia status {status})")
+        });
         return None;
     }
     let at = |frame: usize, ch: usize| -> f32 {
         let ch = ch.min(have - 1);
-        if planar { planes[ch][frame] } else { planes[0][frame * have + ch] }
+        if planar {
+            planes[ch][frame]
+        } else {
+            planes[0][frame * have + ch]
+        }
     };
     let mut out = Vec::with_capacity(frames * channels);
     for f in 0..frames {
@@ -134,15 +159,29 @@ define_class!(
 
     unsafe impl SCStreamOutput for AudioOutput {
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
-        fn did_output(&self, _stream: &SCStream, sample: &CMSampleBuffer, kind: SCStreamOutputType) {
+        fn did_output(
+            &self,
+            _stream: &SCStream,
+            sample: &CMSampleBuffer,
+            kind: SCStreamOutputType,
+        ) {
             if kind != SCStreamOutputType::Audio {
                 return;
             }
             let ivars = self.ivars();
             static FIRST: std::sync::Once = std::sync::Once::new();
-            FIRST.call_once(|| log::info!("macOS sound: first samples from ScreenCaptureKit ({} frames)", unsafe { sample.num_samples() }));
+            FIRST.call_once(|| {
+                log::info!(
+                    "macOS sound: first samples from ScreenCaptureKit ({} frames)",
+                    unsafe { sample.num_samples() }
+                )
+            });
             if let Some(samples) = interleaved_samples(sample, ivars.channels) {
-                ivars.encoding.lock().unwrap_or_else(|e| e.into_inner()).push(&samples);
+                ivars
+                    .encoding
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(&samples);
             }
         }
     }
@@ -150,7 +189,10 @@ define_class!(
 
 impl AudioOutput {
     fn new(encoding: Encoding, channels: usize) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(OutputIvars { encoding: Mutex::new(encoding), channels });
+        let this = Self::alloc().set_ivars(OutputIvars {
+            encoding: Mutex::new(encoding),
+            channels,
+        });
         unsafe { msg_send![super(this), init] }
     }
 }
@@ -168,20 +210,32 @@ unsafe impl Send for MacOsAudioCapture {}
 
 impl MacOsAudioCapture {
     pub fn new() -> Result<Self, MediaError> {
-        Ok(Self { stream: None, _output: None, _queue: None, rx: None, stopping: Arc::new(AtomicBool::new(false)) })
+        Ok(Self {
+            stream: None,
+            _output: None,
+            _queue: None,
+            rx: None,
+            stopping: Arc::new(AtomicBool::new(false)),
+        })
     }
 }
 
 impl AudioCapture for MacOsAudioCapture {
     fn start(&mut self, config: &AudioCaptureConfig) -> Result<(), MediaError> {
         if self.stream.is_some() {
-            return Err(MediaError::AudioError("Audio capture already started".into()));
+            return Err(MediaError::AudioError(
+                "Audio capture already started".into(),
+            ));
         }
         let channels = config.channels.clamp(1, 2);
         let sample_rate = config.sample_rate;
         let mut encoder = opus::Encoder::new(
             sample_rate,
-            if channels == 1 { opus::Channels::Mono } else { opus::Channels::Stereo },
+            if channels == 1 {
+                opus::Channels::Mono
+            } else {
+                opus::Channels::Stereo
+            },
             opus::Application::LowDelay,
         )
         .map_err(|e| MediaError::AudioError(format!("Opus encoder init failed: {e}")))?;
@@ -207,9 +261,16 @@ impl AudioCapture for MacOsAudioCapture {
             .to_vec()
             .into_iter()
             .next()
-            .ok_or_else(|| MediaError::AudioError("no display to attach the sound capture to".into()))?;
-        let filter =
-            unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display, &NSArray::new()) };
+            .ok_or_else(|| {
+                MediaError::AudioError("no display to attach the sound capture to".into())
+            })?;
+        let filter = unsafe {
+            SCContentFilter::initWithDisplay_excludingWindows(
+                SCContentFilter::alloc(),
+                &display,
+                &NSArray::new(),
+            )
+        };
         let sc = unsafe { SCStreamConfiguration::new() };
         unsafe {
             sc.setCapturesAudio(true);
@@ -224,10 +285,20 @@ impl AudioCapture for MacOsAudioCapture {
         }
         let output = AudioOutput::new(encoding, channels as usize);
         let queue = DispatchQueue::new("lunaris.audio", None);
-        let stream = unsafe { SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &sc, None) };
+        let stream = unsafe {
+            SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &sc, None)
+        };
         for kind in [SCStreamOutputType::Audio, SCStreamOutputType::Screen] {
-            unsafe { stream.addStreamOutput_type_sampleHandlerQueue_error(ProtocolObject::from_ref(&*output), kind, Some(&queue)) }
-                .map_err(|e| MediaError::AudioError(format!("ScreenCaptureKit: {}", e.localizedDescription())))?;
+            unsafe {
+                stream.addStreamOutput_type_sampleHandlerQueue_error(
+                    ProtocolObject::from_ref(&*output),
+                    kind,
+                    Some(&queue),
+                )
+            }
+            .map_err(|e| {
+                MediaError::AudioError(format!("ScreenCaptureKit: {}", e.localizedDescription()))
+            })?;
         }
         wait_completion(|done| unsafe { stream.startCaptureWithCompletionHandler(Some(done)) })
             .map_err(|e| MediaError::AudioError(e.to_string()))?;
@@ -241,7 +312,10 @@ impl AudioCapture for MacOsAudioCapture {
     }
 
     fn next_frame(&mut self) -> Result<EncodedAudioFrame, MediaError> {
-        let rx = self.rx.as_ref().ok_or_else(|| MediaError::AudioError("Audio capture not started".into()))?;
+        let rx = self
+            .rx
+            .as_ref()
+            .ok_or_else(|| MediaError::AudioError("Audio capture not started".into()))?;
         loop {
             const WAIT: Duration = Duration::from_millis(100);
             match rx.recv_timeout(WAIT) {
@@ -251,10 +325,16 @@ impl AudioCapture for MacOsAudioCapture {
                     // quiet): silence, as a loopback device would give, so
                     // the sound keeps its clock and the caller its turns.
                     if let Some(output) = &self._output {
-                        let mut enc = output.ivars().encoding.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut enc = output
+                            .ivars()
+                            .encoding
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
                         if enc.pcm.is_empty() {
                             // As much silence as the time waited.
-                            let frames = (WAIT.as_micros() as usize * enc.sample_rate as usize / 1_000_000) / enc.frame_samples.max(1);
+                            let frames = (WAIT.as_micros() as usize * enc.sample_rate as usize
+                                / 1_000_000)
+                                / enc.frame_samples.max(1);
                             let silence = vec![0f32; enc.samples_per_frame * frames.max(1)];
                             enc.push(&silence);
                         }
@@ -268,7 +348,9 @@ impl AudioCapture for MacOsAudioCapture {
     fn stop(&mut self) -> Result<(), MediaError> {
         self.stopping.store(true, Ordering::Relaxed);
         if let Some(stream) = self.stream.take() {
-            let _ = wait_completion(|done| unsafe { stream.stopCaptureWithCompletionHandler(Some(done)) });
+            let _ = wait_completion(|done| unsafe {
+                stream.stopCaptureWithCompletionHandler(Some(done))
+            });
             log::info!("macOS sound capture stopped");
         }
         self._output = None;

@@ -119,7 +119,10 @@ pub fn authorize(peer: &PeerFacts, active_uid: Option<u32>, policy: &Policy) -> 
     match active_uid {
         None => return Err(Deny::NoActiveSession),
         Some(active) if active != peer.uid => {
-            return Err(Deny::NotActiveUser { uid: peer.uid, active })
+            return Err(Deny::NotActiveUser {
+                uid: peer.uid,
+                active,
+            })
         }
         Some(_) => {}
     }
@@ -157,7 +160,10 @@ pub fn still_allowed(peer: &PeerFacts, active_uid: Option<u32>) -> Result<(), De
     }
     match active_uid {
         None => Err(Deny::NoActiveSession),
-        Some(active) if active != peer.uid => Err(Deny::NotActiveUser { uid: peer.uid, active }),
+        Some(active) if active != peer.uid => Err(Deny::NotActiveUser {
+            uid: peer.uid,
+            active,
+        }),
         Some(_) if peer.traced => Err(Deny::Traced),
         Some(_) => Ok(()),
     }
@@ -170,18 +176,24 @@ pub fn still_allowed(peer: &PeerFacts, active_uid: Option<u32>) -> Result<(), De
 /// are refused). Returns the file's identity.
 pub fn trusted_file(path: &Path) -> Result<ExeId, String> {
     use std::os::unix::fs::MetadataExt;
-    let canonical = std::fs::canonicalize(path).map_err(|e| format!("{}: {}", path.display(), e))?;
-    let meta = std::fs::metadata(&canonical).map_err(|e| format!("{}: {}", canonical.display(), e))?;
+    let canonical =
+        std::fs::canonicalize(path).map_err(|e| format!("{}: {}", path.display(), e))?;
+    let meta =
+        std::fs::metadata(&canonical).map_err(|e| format!("{}: {}", canonical.display(), e))?;
     if !meta.is_file() {
         return Err(format!("{} is not a regular file", canonical.display()));
     }
     trusted_chain(&canonical)?;
-    Ok(ExeId { dev: meta.dev(), ino: meta.ino() })
+    Ok(ExeId {
+        dev: meta.dev(),
+        ino: meta.ino(),
+    })
 }
 
 /// A directory the user cannot write to or swap: like [`trusted_file`].
 pub fn trusted_dir(path: &Path) -> Result<(), String> {
-    let canonical = std::fs::canonicalize(path).map_err(|e| format!("{}: {}", path.display(), e))?;
+    let canonical =
+        std::fs::canonicalize(path).map_err(|e| format!("{}: {}", path.display(), e))?;
     if !canonical.is_dir() {
         return Err(format!("{} is not a directory", canonical.display()));
     }
@@ -193,7 +205,9 @@ pub fn trusted_dir(path: &Path) -> Result<(), String> {
 /// (An AppImage's AppRun, extracted to a root-owned directory, points it at
 /// its own libraries.)
 pub fn trusted_library_path(value: &str) -> bool {
-    value.split(':').all(|dir| dir.starts_with('/') && trusted_dir(Path::new(dir)).is_ok())
+    value
+        .split(':')
+        .all(|dir| dir.starts_with('/') && trusted_dir(Path::new(dir)).is_ok())
 }
 
 fn trusted_chain(canonical: &Path) -> Result<(), String> {
@@ -216,7 +230,11 @@ impl Policy {
     /// Build the policy from the service's own executable plus allow-lists.
     /// Entries that are missing or not trusted are skipped (and logged), so
     /// the service keeps working when an optional package is absent.
-    pub fn resolve(allow_exes: &[PathBuf], allow_appimages: &[PathBuf], include_self: bool) -> Policy {
+    pub fn resolve(
+        allow_exes: &[PathBuf],
+        allow_appimages: &[PathBuf],
+        include_self: bool,
+    ) -> Policy {
         let mut policy = Policy::default();
         let mut candidates: Vec<PathBuf> = Vec::new();
         if include_self {
@@ -248,9 +266,15 @@ impl Policy {
             match trusted_file(path) {
                 Ok(_) => {
                     let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
-                    policy.allowed_appimages.push(canonical.to_string_lossy().into_owned());
+                    policy
+                        .allowed_appimages
+                        .push(canonical.to_string_lossy().into_owned());
                 }
-                Err(e) => log::debug!("capture service: not allowing AppImage {}: {}", path.display(), e),
+                Err(e) => log::debug!(
+                    "capture service: not allowing AppImage {}: {}",
+                    path.display(),
+                    e
+                ),
             }
         }
         policy
@@ -266,7 +290,9 @@ pub fn parse_environ(blob: &[u8]) -> (Option<String>, bool, Option<String>) {
     let mut preload = false;
     let mut library_path = None;
     for entry in blob.split(|b| *b == 0) {
-        let Some(eq) = entry.iter().position(|b| *b == b'=') else { continue };
+        let Some(eq) = entry.iter().position(|b| *b == b'=') else {
+            continue;
+        };
         let (key, value) = (&entry[..eq], &entry[eq + 1..]);
         match key {
             b"APPIMAGE" => appimage = Some(String::from_utf8_lossy(value).into_owned()),
@@ -306,7 +332,10 @@ pub fn gather_peer_facts(pid: i32, uid: u32) -> PeerFacts {
     let proc_dir = format!("/proc/{}", pid);
     let exe = std::fs::metadata(format!("{}/exe", proc_dir))
         .ok()
-        .map(|m| ExeId { dev: m.dev(), ino: m.ino() });
+        .map(|m| ExeId {
+            dev: m.dev(),
+            ino: m.ino(),
+        });
     let exe_path = std::fs::read_link(format!("{}/exe", proc_dir))
         .ok()
         .map(|p| p.to_string_lossy().into_owned());
@@ -315,7 +344,11 @@ pub fn gather_peer_facts(pid: i32, uid: u32) -> PeerFacts {
     let (appimage, preload, library_path) = match environ {
         Ok(blob) => {
             let (appimage, preload, library_path) = parse_environ(&blob);
-            (appimage, preload, library_path.is_some_and(|v| !trusted_library_path(&v)))
+            (
+                appimage,
+                preload,
+                library_path.is_some_and(|v| !trusted_library_path(&v)),
+            )
         }
         // Unreadable environment: assume the worst (and say why).
         Err(_) => (None, true, true),
@@ -324,7 +357,17 @@ pub fn gather_peer_facts(pid: i32, uid: u32) -> PeerFacts {
         .ok()
         .and_then(|s| parse_tracer_pid(&s))
         .is_none_or(|t| t != 0);
-    PeerFacts { pid, uid, exe, exe_path, appimage, preload, library_path, environ_unreadable, traced }
+    PeerFacts {
+        pid,
+        uid,
+        exe,
+        exe_path,
+        appimage,
+        preload,
+        library_path,
+        environ_unreadable,
+        traced,
+    }
 }
 
 /// Makes the calling process non-dumpable (`prctl(PR_SET_DUMPABLE, 0)`), for
@@ -442,8 +485,13 @@ pub fn parse_session_file(text: &str) -> SessionInfo {
     }
 }
 
-type SdSeatGetActive = unsafe extern "C" fn(*const libc::c_char, *mut *mut libc::c_char, *mut libc::uid_t) -> libc::c_int;
-type SdSessionGetStr = unsafe extern "C" fn(*const libc::c_char, *mut *mut libc::c_char) -> libc::c_int;
+type SdSeatGetActive = unsafe extern "C" fn(
+    *const libc::c_char,
+    *mut *mut libc::c_char,
+    *mut libc::uid_t,
+) -> libc::c_int;
+type SdSessionGetStr =
+    unsafe extern "C" fn(*const libc::c_char, *mut *mut libc::c_char) -> libc::c_int;
 
 struct SdLogin {
     _lib: libloading::Library,
@@ -458,15 +506,19 @@ impl SdLogin {
         for name in ["libsystemd.so.0", "libelogind.so.0"] {
             // SAFETY: loading the system's login library; its initialisers
             // are trusted like any linked system library.
-            let Ok(lib) = (unsafe { libloading::Library::new(name) }) else { continue };
+            let Ok(lib) = (unsafe { libloading::Library::new(name) }) else {
+                continue;
+            };
             // SAFETY: the symbols have the C signatures declared above
             // (sd-login.h).
             let loaded = unsafe {
                 (|| -> Result<SdLogin, libloading::Error> {
                     let seat_get_active = *lib.get::<SdSeatGetActive>(b"sd_seat_get_active\0")?;
                     let session_get_type = *lib.get::<SdSessionGetStr>(b"sd_session_get_type\0")?;
-                    let session_get_class = *lib.get::<SdSessionGetStr>(b"sd_session_get_class\0")?;
-                    let session_get_state = *lib.get::<SdSessionGetStr>(b"sd_session_get_state\0")?;
+                    let session_get_class =
+                        *lib.get::<SdSessionGetStr>(b"sd_session_get_class\0")?;
+                    let session_get_state =
+                        *lib.get::<SdSessionGetStr>(b"sd_session_get_state\0")?;
                     Ok(SdLogin {
                         seat_get_active,
                         session_get_type,
@@ -492,7 +544,9 @@ impl SdLogin {
             return String::new();
         }
         // SAFETY: out is a valid NUL-terminated string from libsystemd.
-        let s = unsafe { std::ffi::CStr::from_ptr(out) }.to_string_lossy().into_owned();
+        let s = unsafe { std::ffi::CStr::from_ptr(out) }
+            .to_string_lossy()
+            .into_owned();
         // SAFETY: libsystemd allocates with malloc.
         unsafe { libc::free(out as *mut libc::c_void) };
         s
@@ -567,13 +621,19 @@ pub struct RefusalLog {
 
 impl RefusalLog {
     pub fn new() -> Self {
-        RefusalLog { last: HashMap::new() }
+        RefusalLog {
+            last: HashMap::new(),
+        }
     }
 
     pub fn log(&mut self, peer: &PeerFacts, deny: &Deny) {
         let key = (peer.uid, format!("{:?}", deny));
         let now = Instant::now();
-        if self.last.get(&key).is_some_and(|t| now.duration_since(*t) < Duration::from_secs(60)) {
+        if self
+            .last
+            .get(&key)
+            .is_some_and(|t| now.duration_since(*t) < Duration::from_secs(60))
+        {
             return;
         }
         if self.last.len() > 256 {
@@ -611,7 +671,13 @@ mod tests {
     }
 
     fn peer(uid: u32, exe: ExeId) -> PeerFacts {
-        PeerFacts { pid: 1234, uid, exe: Some(exe), exe_path: Some("/usr/bin/x".into()), ..Default::default() }
+        PeerFacts {
+            pid: 1234,
+            uid,
+            exe: Some(exe),
+            exe_path: Some("/usr/bin/x".into()),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -621,7 +687,12 @@ mod tests {
 
     #[test]
     fn root_is_allowed_without_further_checks() {
-        let p = PeerFacts { uid: 0, traced: true, exe: None, ..Default::default() };
+        let p = PeerFacts {
+            uid: 0,
+            traced: true,
+            exe: None,
+            ..Default::default()
+        };
         assert_eq!(authorize(&p, None, &policy()), Ok(()));
         assert_eq!(still_allowed(&p, None), Ok(()));
     }
@@ -630,14 +701,23 @@ mod tests {
     fn other_users_and_no_session_are_refused() {
         assert_eq!(
             authorize(&peer(1001, AGENT), Some(1000), &policy()),
-            Err(Deny::NotActiveUser { uid: 1001, active: 1000 })
+            Err(Deny::NotActiveUser {
+                uid: 1001,
+                active: 1000
+            })
         );
-        assert_eq!(authorize(&peer(1000, AGENT), None, &policy()), Err(Deny::NoActiveSession));
+        assert_eq!(
+            authorize(&peer(1000, AGENT), None, &policy()),
+            Err(Deny::NoActiveSession)
+        );
     }
 
     #[test]
     fn foreign_binaries_are_refused() {
-        assert_eq!(authorize(&peer(1000, OTHER), Some(1000), &policy()), Err(Deny::ExeNotAllowed));
+        assert_eq!(
+            authorize(&peer(1000, OTHER), Some(1000), &policy()),
+            Err(Deny::ExeNotAllowed)
+        );
         let mut p = peer(1000, OTHER);
         p.exe = None;
         assert_eq!(authorize(&p, Some(1000), &policy()), Err(Deny::UnknownExe));
@@ -658,8 +738,13 @@ mod tests {
         // An environment the service cannot read is refused, and says so.
         let mut p = peer(1000, AGENT);
         (p.environ_unreadable, p.preload, p.library_path) = (true, true, true);
-        assert_eq!(authorize(&p, Some(1000), &policy()), Err(Deny::EnvironmentUnreadable));
-        assert!(Deny::EnvironmentUnreadable.to_string().contains("CAP_DAC_READ_SEARCH"));
+        assert_eq!(
+            authorize(&p, Some(1000), &policy()),
+            Err(Deny::EnvironmentUnreadable)
+        );
+        assert!(Deny::EnvironmentUnreadable
+            .to_string()
+            .contains("CAP_DAC_READ_SEARCH"));
     }
 
     #[test]
@@ -667,7 +752,10 @@ mod tests {
         // Any program of the user can set APPIMAGE to the allowed path.
         let mut p = peer(1000, OTHER);
         p.appimage = Some("/opt/lunaris-agent/lunaris-agent.AppImage".into());
-        assert_eq!(authorize(&p, Some(1000), &policy()), Err(Deny::ExeNotAllowed));
+        assert_eq!(
+            authorize(&p, Some(1000), &policy()),
+            Err(Deny::ExeNotAllowed)
+        );
         // An executable root cannot stat (an AppImage's FUSE mount): refused.
         p.exe = None;
         assert_eq!(authorize(&p, Some(1000), &policy()), Err(Deny::UnknownExe));
@@ -681,7 +769,10 @@ mod tests {
     fn library_path_only_of_root_owned_directories() {
         // SAFETY: getuid has no preconditions.
         let root = unsafe { libc::getuid() } == 0;
-        let lib = ["/usr/lib", "/lib"].iter().find(|d| Path::new(d).is_dir()).unwrap();
+        let lib = ["/usr/lib", "/lib"]
+            .iter()
+            .find(|d| Path::new(d).is_dir())
+            .unwrap();
         assert!(trusted_library_path(lib));
         assert!(trusted_library_path(&format!("{lib}:/usr")));
         // Relative and empty entries name the current directory.
@@ -708,7 +799,10 @@ mod tests {
     #[test]
     fn environ_parsing() {
         let blob = b"HOME=/home/u\0APPIMAGE=/opt/a.AppImage\0LD_LIBRARY_PATH=/tmp/x\0LD_PRELOAD=\0";
-        assert_eq!(parse_environ(blob), (Some("/opt/a.AppImage".into()), false, Some("/tmp/x".into())));
+        assert_eq!(
+            parse_environ(blob),
+            (Some("/opt/a.AppImage".into()), false, Some("/tmp/x".into()))
+        );
         let blob = b"LD_AUDIT=/x.so\0LD_LIBRARY_PATH=\0";
         assert_eq!(parse_environ(blob), (None, true, None));
         assert_eq!(parse_environ(b""), (None, false, None));
@@ -726,7 +820,8 @@ mod tests {
 
     #[test]
     fn logind_files_and_graphical_rule() {
-        let seat = "# This is private data. Do not parse.\nIS_SEAT0=1\nACTIVE=148\nACTIVE_UID=1000\n";
+        let seat =
+            "# This is private data. Do not parse.\nIS_SEAT0=1\nACTIVE=148\nACTIVE_UID=1000\n";
         assert_eq!(parse_seat_active(seat), Some("148".into()));
         assert_eq!(parse_seat_active("ACTIVE=\n"), None);
         let s = parse_session_file("UID=1000\nTYPE=wayland\nCLASS=user\nSTATE=active\n");
@@ -742,7 +837,11 @@ mod tests {
     #[test]
     fn trusted_file_rules() {
         // A system binary owned by root.
-        let ls = ["/usr/bin/ls", "/bin/ls"].iter().map(Path::new).find(|p| p.exists()).unwrap();
+        let ls = ["/usr/bin/ls", "/bin/ls"]
+            .iter()
+            .map(Path::new)
+            .find(|p| p.exists())
+            .unwrap();
         assert!(trusted_file(ls).is_ok());
         // A file in a user-owned directory is not trusted.
         let dir = std::env::temp_dir().join(format!("lunaris-auth-{}", std::process::id()));
@@ -812,9 +911,17 @@ mod tests {
         // SAFETY: waiting for our own child.
         assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
         assert!(libc::WIFEXITED(status), "child status {status}");
-        assert_eq!(libc::WEXITSTATUS(status), 0, "1: prctl failed, 2: still dumpable, 3: /proc not root's");
+        assert_eq!(
+            libc::WEXITSTATUS(status),
+            0,
+            "1: prctl failed, 2: still dumpable, 3: /proc not root's"
+        );
         // SAFETY: PR_GET_DUMPABLE has no arguments.
-        assert_eq!(unsafe { libc::prctl(libc::PR_GET_DUMPABLE) }, 1, "the parent is unchanged");
+        assert_eq!(
+            unsafe { libc::prctl(libc::PR_GET_DUMPABLE) },
+            1,
+            "the parent is unchanged"
+        );
     }
 
     #[test]

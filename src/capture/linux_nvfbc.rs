@@ -12,8 +12,8 @@
 
 use super::nvfbc;
 use super::nvfbc::cuda::CudaCapturer;
-use super::nvfbc::{BufferFormat, SystemCapturer};
 use super::nvfbc::sys as nvfbc_sys;
+use super::nvfbc::{BufferFormat, SystemCapturer};
 use std::time::Instant;
 
 use crate::capture::gpu_buffer::GpuBuffer;
@@ -358,55 +358,55 @@ fn init_capturer_inner(
     // lightweight status query, in which case CUDA is skipped entirely).
     if prefer_cuda {
         match unsafe { try_init_cuda() } {
-        Ok(guard) => {
-            // XSync to flush any X errors from CUDA init
-            x_sync(x_display, xlib_handle);
-            if X11_ERROR_OCCURRED.load(AtomicOrdering::SeqCst) {
-                log::warn!("X11 error occurred during CUDA init — dropping CUDA context and skipping NvFBC");
-                drop(guard); // Explicitly destroy CUDA context
-                X11_ERROR_OCCURRED.store(false, AtomicOrdering::SeqCst);
-                return Err("X11 error during CUDA initialization".into());
-            }
+            Ok(guard) => {
+                // XSync to flush any X errors from CUDA init
+                x_sync(x_display, xlib_handle);
+                if X11_ERROR_OCCURRED.load(AtomicOrdering::SeqCst) {
+                    log::warn!("X11 error occurred during CUDA init — dropping CUDA context and skipping NvFBC");
+                    drop(guard); // Explicitly destroy CUDA context
+                    X11_ERROR_OCCURRED.store(false, AtomicOrdering::SeqCst);
+                    return Err("X11 error during CUDA initialization".into());
+                }
 
-            log::info!(
+                log::info!(
                 "CUDA initialized successfully. Attempting to initialize NvFBC CUDA Capturer..."
             );
-            match CudaCapturer::new() {
-                Ok(c) => {
-                    // XSync to flush any X errors from CudaCapturer::new()
-                    x_sync(x_display, xlib_handle);
-                    if X11_ERROR_OCCURRED.load(AtomicOrdering::SeqCst) {
-                        log::warn!(
+                match CudaCapturer::new() {
+                    Ok(c) => {
+                        // XSync to flush any X errors from CudaCapturer::new()
+                        x_sync(x_display, xlib_handle);
+                        if X11_ERROR_OCCURRED.load(AtomicOrdering::SeqCst) {
+                            log::warn!(
                             "X11/GLX error occurred during NvFBC CUDA Capturer init — cleaning up"
                         );
-                        drop(c); // Drop the capturer first
-                        drop(guard); // Then destroy CUDA context
-                        X11_ERROR_OCCURRED.store(false, AtomicOrdering::SeqCst);
-                        return Err("X11/GLX error during NvFBC CUDA capturer init (e.g., GLX context creation failed)".into());
+                            drop(c); // Drop the capturer first
+                            drop(guard); // Then destroy CUDA context
+                            X11_ERROR_OCCURRED.store(false, AtomicOrdering::SeqCst);
+                            return Err("X11/GLX error during NvFBC CUDA capturer init (e.g., GLX context creation failed)".into());
+                        }
+                        log::info!("Successfully initialized NvFBC CUDA Capturer");
+                        return Ok((ActiveCapturer::Cuda(c), Some(guard)));
                     }
-                    log::info!("Successfully initialized NvFBC CUDA Capturer");
-                    return Ok((ActiveCapturer::Cuda(c), Some(guard)));
-                }
-                Err(e) => {
-                    log::warn!("Failed to initialize NvFBC CUDA Capturer: {:?}. Falling back to System Capturer", e);
-                    // XSync after failed attempt too
-                    x_sync(x_display, xlib_handle);
-                    if X11_ERROR_OCCURRED.load(AtomicOrdering::SeqCst) {
-                        log::warn!("X11 error detected after NvFBC CUDA failure — cleaning up CUDA context");
-                        drop(guard);
-                        X11_ERROR_OCCURRED.store(false, AtomicOrdering::SeqCst);
-                        return Err("X11 error during NvFBC initialization".into());
+                    Err(e) => {
+                        log::warn!("Failed to initialize NvFBC CUDA Capturer: {:?}. Falling back to System Capturer", e);
+                        // XSync after failed attempt too
+                        x_sync(x_display, xlib_handle);
+                        if X11_ERROR_OCCURRED.load(AtomicOrdering::SeqCst) {
+                            log::warn!("X11 error detected after NvFBC CUDA failure — cleaning up CUDA context");
+                            drop(guard);
+                            X11_ERROR_OCCURRED.store(false, AtomicOrdering::SeqCst);
+                            return Err("X11 error during NvFBC initialization".into());
+                        }
+                        drop(guard); // Drop CUDA guard since we're not using CUDA capturer
                     }
-                    drop(guard); // Drop CUDA guard since we're not using CUDA capturer
                 }
             }
-        }
-        Err(e) => {
-            log::warn!(
-                "CUDA context initialization failed: {}. Falling back to NvFBC System Capturer",
-                e
-            );
-        }
+            Err(e) => {
+                log::warn!(
+                    "CUDA context initialization failed: {}. Falling back to NvFBC System Capturer",
+                    e
+                );
+            }
         }
     } // end `if prefer_cuda`
 

@@ -138,13 +138,17 @@ pub(crate) struct TimerResolution {
 impl TimerResolution {
     pub(crate) fn raise() -> Self {
         if nt_set_timer_resolution(true) {
-            Self { used_nt_set_timer_resolution: true }
+            Self {
+                used_nt_set_timer_resolution: true,
+            }
         } else {
             log::error!("NtSetTimerResolution() failed, falling back to timeBeginPeriod()");
             unsafe {
                 timeBeginPeriod(1);
             }
-            Self { used_nt_set_timer_resolution: false }
+            Self {
+                used_nt_set_timer_resolution: false,
+            }
         }
     }
 }

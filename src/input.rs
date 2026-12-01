@@ -9,21 +9,23 @@ use x11::xtest;
 #[cfg(target_os = "linux")]
 use evdev::uinput::VirtualDevice;
 #[cfg(target_os = "linux")]
-use evdev::{AttributeSet, InputEvent, KeyCode, RelativeAxisCode, AbsoluteAxisCode, UinputAbsSetup, AbsInfo};
+use evdev::{
+    AbsInfo, AbsoluteAxisCode, AttributeSet, InputEvent, KeyCode, RelativeAxisCode, UinputAbsSetup,
+};
 
 #[cfg(target_os = "windows")]
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_TYPE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
-    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
-    MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
-    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL,
-    MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT, MOUSE_EVENT_FLAGS, MOUSEEVENTF_VIRTUALDESK,
-    VIRTUAL_KEY, MapVirtualKeyW, MAPVK_VK_TO_VSC, KEYEVENTF_UNICODE, GetKeyState,
-};
+use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::GetLastError;
 #[cfg(target_os = "windows")]
-use std::sync::atomic::{AtomicU64, Ordering};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_TYPE, KEYBDINPUT,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC,
+    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
+    MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+    MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT,
+    MOUSE_EVENT_FLAGS, VIRTUAL_KEY,
+};
 
 #[cfg(target_os = "windows")]
 /// Direct FFI binding to `IsUserAnAdmin` in shell32.dll. Avoids pulling in the
@@ -160,7 +162,10 @@ impl UinputInjector {
 
     /// Device that should receive button events.
     fn pointer_device(&self) -> &std::sync::Mutex<VirtualDevice> {
-        if self.last_absolute.load(std::sync::atomic::Ordering::Relaxed) {
+        if self
+            .last_absolute
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
             &self.mouse_abs
         } else {
             &self.mouse_rel
@@ -173,8 +178,16 @@ impl UinputInjector {
         Self::emit(
             &self.mouse_abs,
             &[
-                InputEvent::new(evdev::EventType::ABSOLUTE.0, AbsoluteAxisCode::ABS_X.0, abs_x),
-                InputEvent::new(evdev::EventType::ABSOLUTE.0, AbsoluteAxisCode::ABS_Y.0, abs_y),
+                InputEvent::new(
+                    evdev::EventType::ABSOLUTE.0,
+                    AbsoluteAxisCode::ABS_X.0,
+                    abs_x,
+                ),
+                InputEvent::new(
+                    evdev::EventType::ABSOLUTE.0,
+                    AbsoluteAxisCode::ABS_Y.0,
+                    abs_y,
+                ),
                 InputEvent::new(evdev::EventType::SYNCHRONIZATION.0, 0, 0),
             ],
         );
@@ -184,9 +197,15 @@ impl UinputInjector {
     /// high-resolution (120 per detent) and legacy wheel events.
     fn scroll(&self, horizontal: bool, notches: i32) {
         let (lo, hi) = if horizontal {
-            (RelativeAxisCode::REL_HWHEEL, RelativeAxisCode::REL_HWHEEL_HI_RES)
+            (
+                RelativeAxisCode::REL_HWHEEL,
+                RelativeAxisCode::REL_HWHEEL_HI_RES,
+            )
         } else {
-            (RelativeAxisCode::REL_WHEEL, RelativeAxisCode::REL_WHEEL_HI_RES)
+            (
+                RelativeAxisCode::REL_WHEEL,
+                RelativeAxisCode::REL_WHEEL_HI_RES,
+            )
         };
         Self::emit(
             &self.mouse_rel,
@@ -214,7 +233,12 @@ impl ScreenRegion {
         let y0 = self.y.min(other.y);
         let x1 = (self.x + self.width).max(other.x + other.width);
         let y1 = (self.y + self.height).max(other.y + other.height);
-        ScreenRegion { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+        ScreenRegion {
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        }
     }
 }
 
@@ -238,7 +262,8 @@ static CAPTURE_MAPPINGS: std::sync::Mutex<Vec<(String, (ScreenRegion, ScreenRegi
 /// The KMS capture learns the cursor's hotspot from it (the cursor plane
 /// only says where the image's corner is: drm_service/client.rs).
 #[cfg(target_os = "linux")]
-static LAST_ABSOLUTE: std::sync::Mutex<Option<(f64, f64, std::time::Instant)>> = std::sync::Mutex::new(None);
+static LAST_ABSOLUTE: std::sync::Mutex<Option<(f64, f64, std::time::Instant)>> =
+    std::sync::Mutex::new(None);
 
 #[cfg(target_os = "linux")]
 pub(crate) fn last_absolute_pointer() -> Option<(f64, f64, std::time::Instant)> {
@@ -304,7 +329,10 @@ fn set_mapping(display_id: Option<&str>, target: ScreenRegion, outputs: Vec<Scre
 #[cfg(target_os = "linux")]
 fn mapping_for(display: Option<&str>) -> Option<(ScreenRegion, ScreenRegion)> {
     let own = display.and_then(|id| {
-        CAPTURE_MAPPINGS.lock().ok().and_then(|all| all.iter().find(|(d, _)| d == id).map(|(_, m)| *m))
+        CAPTURE_MAPPINGS
+            .lock()
+            .ok()
+            .and_then(|all| all.iter().find(|(d, _)| d == id).map(|(_, m)| *m))
     });
     own.or_else(|| CAPTURE_MAPPING.lock().ok().and_then(|m| *m))
 }
@@ -324,7 +352,10 @@ fn desktop_layout() -> Vec<ScreenRegion> {
 
 #[cfg(target_os = "linux")]
 fn kscreen_layout() -> Option<Vec<ScreenRegion>> {
-    let out = std::process::Command::new("kscreen-doctor").arg("-j").output().ok()?;
+    let out = std::process::Command::new("kscreen-doctor")
+        .arg("-j")
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -398,7 +429,9 @@ fn parse_kscreen_output(obj: &str) -> Option<ScreenRegion> {
     }
     let pos = json_object(obj, "pos")?;
     let size = json_object(obj, "size")?;
-    let scale = json_number(obj, "scale").filter(|s| *s > 0.0).unwrap_or(1.0);
+    let scale = json_number(obj, "scale")
+        .filter(|s| *s > 0.0)
+        .unwrap_or(1.0);
     let rotation = json_number(obj, "rotation").unwrap_or(1.0) as i32;
     let (mut w, mut h) = (json_number(size, "width")?, json_number(size, "height")?);
     if rotation == 2 || rotation == 8 {
@@ -414,7 +447,10 @@ fn parse_kscreen_output(obj: &str) -> Option<ScreenRegion> {
 
 #[cfg(target_os = "linux")]
 fn xrandr_monitors() -> Vec<ScreenRegion> {
-    let Ok(out) = std::process::Command::new("xrandr").arg("--listmonitors").output() else {
+    let Ok(out) = std::process::Command::new("xrandr")
+        .arg("--listmonitors")
+        .output()
+    else {
         return Vec::new();
     };
     // Lines look like: " 0: +*DP-2 1920/527x1080/296+0+0  DP-2"
@@ -479,9 +515,9 @@ fn get_primary_monitor_geometry() -> Option<MonitorGeometry> {
         .output()
         .ok()?;
     let stdout = String::from_utf8_lossy(&output.stdout);
-    
+
     let mut first_connected = None;
-    
+
     for line in stdout.lines() {
         if !line.starts_with(' ') && line.contains(" connected") {
             let is_primary = line.contains(" primary");
@@ -495,8 +531,13 @@ fn get_primary_monitor_geometry() -> Option<MonitorGeometry> {
                         let h: i32 = res_parts.next()?.parse().ok()?;
                         let x: i32 = subparts[1].parse().ok()?;
                         let y: i32 = subparts[2].parse().ok()?;
-                        
-                        let geom = MonitorGeometry { x, y, width: w, height: h };
+
+                        let geom = MonitorGeometry {
+                            x,
+                            y,
+                            width: w,
+                            height: h,
+                        };
                         if is_primary {
                             return Some(geom);
                         }
@@ -558,7 +599,9 @@ fn led_state_from_sysfs(dir: &std::path::Path, lock: LockKey) -> Option<bool> {
         if !entry.file_name().to_string_lossy().ends_with(suffix) {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(entry.path().join("brightness")) else { continue };
+        let Ok(text) = std::fs::read_to_string(entry.path().join("brightness")) else {
+            continue;
+        };
         let on = text.trim().parse::<u32>().ok()? > 0;
         match state {
             None => state = Some(on),
@@ -573,7 +616,10 @@ fn led_state_from_sysfs(dir: &std::path::Path, lock: LockKey) -> Option<bool> {
 /// compositor's logical coordinates; `None` before any capture said so.
 #[cfg(target_os = "linux")]
 pub fn capture_region() -> Option<ScreenRegion> {
-    CAPTURE_MAPPING.lock().ok().and_then(|m| m.map(|(target, _)| target))
+    CAPTURE_MAPPING
+        .lock()
+        .ok()
+        .and_then(|m| m.map(|(target, _)| target))
 }
 
 /// The enabled outputs of the desktop in logical coordinates (KDE's
@@ -590,7 +636,10 @@ pub fn desktop_outputs() -> Vec<ScreenRegion> {
 /// compositor placed it (KMS).
 #[cfg(target_os = "linux")]
 pub fn desktop_output_named(name: &str) -> Option<ScreenRegion> {
-    if let Ok(out) = std::process::Command::new("kscreen-doctor").arg("-j").output() {
+    if let Ok(out) = std::process::Command::new("kscreen-doctor")
+        .arg("-j")
+        .output()
+    {
         if out.status.success() {
             let text = String::from_utf8_lossy(&out.stdout);
             if let Some(region) = kscreen_output_named(&text, name) {
@@ -598,7 +647,10 @@ pub fn desktop_output_named(name: &str) -> Option<ScreenRegion> {
             }
         }
     }
-    let out = std::process::Command::new("xrandr").arg("--listmonitors").output().ok()?;
+    let out = std::process::Command::new("xrandr")
+        .arg("--listmonitors")
+        .output()
+        .ok()?;
     xrandr_monitor_named(&String::from_utf8_lossy(&out.stdout), name)
 }
 
@@ -739,7 +791,8 @@ fn place_pointer_if_missed(target: (i32, i32)) {
         if GetCursorPos(&mut now).is_err() || !missed((now.x, now.y), target) {
             return;
         }
-        if SetCursorPos(target.0, target.1).is_ok() && !PLACED_POINTER.swap(true, Ordering::Relaxed) {
+        if SetCursorPos(target.0, target.1).is_ok() && !PLACED_POINTER.swap(true, Ordering::Relaxed)
+        {
             log::info!(
                 "A pointer move was dropped (an anti-cheat filters injected moves?): \
                  the pointer is placed with SetCursorPos while that lasts (logged once)"
@@ -790,8 +843,11 @@ pub(crate) fn note_windows_display_rect(id: &str, rect: (i32, i32, i32, i32)) {
 /// monitor's (a drag onto the next monitor), held to the desktop.
 #[cfg(any(target_os = "windows", test))]
 fn virtual_desk_coords(
-    x: i32, y: i32, reference: (i32, i32),
-    rect: (i32, i32, i32, i32), desk: (i32, i32, i32, i32),
+    x: i32,
+    y: i32,
+    reference: (i32, i32),
+    rect: (i32, i32, i32, i32),
+    desk: (i32, i32, i32, i32),
 ) -> (i32, i32) {
     let (left, top, right, bottom) = rect;
     let (vx, vy, vw, vh) = desk;
@@ -899,9 +955,7 @@ impl InputInjector {
     pub fn new() -> Option<Self> {
         #[cfg(target_os = "linux")]
         {
-            let is_wayland = std::env::var("XDG_SESSION_TYPE")
-                .unwrap_or_default()
-                == "wayland";
+            let is_wayland = std::env::var("XDG_SESSION_TYPE").unwrap_or_default() == "wayland";
 
             // On Wayland, X11 XTest events go through XWayland and cannot
             // reach native Wayland windows — they silently fail. Prefer
@@ -929,7 +983,9 @@ impl InputInjector {
                     unsafe { xlib::XOpenDisplay(std::ptr::null()) }
                 };
                 if !display.is_null() {
-                    log::info!("InputInjector: initialized X11 display connection (X11 XTest backend)");
+                    log::info!(
+                        "InputInjector: initialized X11 display connection (X11 XTest backend)"
+                    );
                     let (screen, screen_width, screen_height) = unsafe {
                         let s = xlib::XDefaultScreen(display);
                         let w = xlib::XDisplayWidth(display, s) as i32;
@@ -937,11 +993,12 @@ impl InputInjector {
                         (s, w, h)
                     };
 
-                    let (monitor_x, monitor_y, monitor_width, monitor_height) = if let Some(geom) = get_primary_monitor_geometry() {
-                        (geom.x, geom.y, geom.width, geom.height)
-                    } else {
-                        (0, 0, screen_width, screen_height)
-                    };
+                    let (monitor_x, monitor_y, monitor_width, monitor_height) =
+                        if let Some(geom) = get_primary_monitor_geometry() {
+                            (geom.x, geom.y, geom.width, geom.height)
+                        } else {
+                            (0, 0, screen_width, screen_height)
+                        };
 
                     return Some(Self {
                         backend: Backend::X11(X11Backend {
@@ -990,12 +1047,17 @@ impl InputInjector {
                 }
             }
             log::info!("InputInjector: initialized Windows SendInput backend");
-            Some(Self { display: std::sync::Mutex::new(None) })
+            Some(Self {
+                display: std::sync::Mutex::new(None),
+            })
         }
         #[cfg(target_os = "macos")]
         {
             log::info!("InputInjector: Quartz events (macOS)");
-            Some(Self { mac: crate::input_macos::MacInput::new(), display: std::sync::Mutex::new(None) })
+            Some(Self {
+                mac: crate::input_macos::MacInput::new(),
+                display: std::sync::Mutex::new(None),
+            })
         }
         #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
         {
@@ -1011,7 +1073,8 @@ impl InputInjector {
         #[cfg(target_os = "linux")]
         match &self.backend {
             Backend::Uinput(u) => {
-                u.last_absolute.store(false, std::sync::atomic::Ordering::Relaxed);
+                u.last_absolute
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
                 note_absolute_pointer(None);
                 let events = [
                     InputEvent::new(evdev::EventType::RELATIVE.0, RelativeAxisCode::REL_X.0, dx),
@@ -1045,8 +1108,10 @@ impl InputInjector {
                         &mut mask,
                     );
                     if ok != 0 {
-                        let target_x = (root_x + dx).clamp(x11.monitor_x, x11.monitor_x + x11.monitor_width - 1);
-                        let target_y = (root_y + dy).clamp(x11.monitor_y, x11.monitor_y + x11.monitor_height - 1);
+                        let target_x = (root_x + dx)
+                            .clamp(x11.monitor_x, x11.monitor_x + x11.monitor_width - 1);
+                        let target_y = (root_y + dy)
+                            .clamp(x11.monitor_y, x11.monitor_y + x11.monitor_height - 1);
                         xtest::XTestFakeMotionEvent(x11.display, x11.screen, target_x, target_y, 0);
                     } else {
                         // Fallback: if querying pointer fails, use relative event injection
@@ -1056,7 +1121,8 @@ impl InputInjector {
                             std::os::raw::c_int,
                             std::os::raw::c_int,
                             std::os::raw::c_ulong,
-                        ) -> std::os::raw::c_int = xtest::XTestFakeRelativeMotionEvent;
+                        )
+                            -> std::os::raw::c_int = xtest::XTestFakeRelativeMotionEvent;
                         let correct_func = std::mem::transmute::<
                             _,
                             unsafe extern "C" fn(
@@ -1064,7 +1130,8 @@ impl InputInjector {
                                 std::os::raw::c_int,
                                 std::os::raw::c_int,
                                 std::os::raw::c_ulong,
-                            ) -> std::os::raw::c_int,
+                            )
+                                -> std::os::raw::c_int,
                         >(wrong_func);
                         correct_func(x11.display, dx, dy, 0);
                     }
@@ -1090,8 +1157,11 @@ impl InputInjector {
             // SetCursorPos (place_pointer_if_missed). Pointer acceleration
             // does not apply then.
             let mut before = windows::Win32::Foundation::POINT::default();
-            let had_position = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut before).is_ok();
-            if send_input_checked(&[input], std::mem::size_of::<INPUT>() as i32) == 0 && had_position {
+            let had_position =
+                windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut before).is_ok();
+            if send_input_checked(&[input], std::mem::size_of::<INPUT>() as i32) == 0
+                && had_position
+            {
                 place_pointer_if_missed((before.x.saturating_add(dx), before.y.saturating_add(dy)));
             }
         }
@@ -1102,16 +1172,32 @@ impl InputInjector {
         #[cfg(target_os = "macos")]
         {
             let display = self.display.lock().ok().and_then(|d| d.clone());
-            return self.mac.move_absolute(display.as_deref(), x, y, (reference_width, reference_height));
+            return self.mac.move_absolute(
+                display.as_deref(),
+                x,
+                y,
+                (reference_width, reference_height),
+            );
         }
         #[cfg(target_os = "linux")]
         match &self.backend {
             Backend::Uinput(u) => {
                 if reference_width > 0 && reference_height > 0 {
                     let display = self.display.lock().ok().and_then(|d| d.clone());
-                    let (abs_x, abs_y) = map_to_abs_axes(display.as_deref(), x, y, reference_width, reference_height);
+                    let (abs_x, abs_y) = map_to_abs_axes(
+                        display.as_deref(),
+                        x,
+                        y,
+                        reference_width,
+                        reference_height,
+                    );
                     u.move_absolute(abs_x, abs_y);
-                    note_absolute_pointer(Some(aimed_fraction(x, y, reference_width, reference_height)));
+                    note_absolute_pointer(Some(aimed_fraction(
+                        x,
+                        y,
+                        reference_width,
+                        reference_height,
+                    )));
                 }
             }
             Backend::X11(x11) => {
@@ -1129,14 +1215,21 @@ impl InputInjector {
         {
             if reference_width > 0 && reference_height > 0 {
                 use windows::Win32::UI::WindowsAndMessaging::{
-                    GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+                    GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+                    SM_YVIRTUALSCREEN,
                 };
                 // The watched monitor's place on the desktop, as its capture
                 // recorded it ("default" = the primary one).
-                let display = self.display.lock().ok().and_then(|d| d.clone()).unwrap_or_else(|| "default".into());
-                let rect = WINDOWS_DISPLAY_RECTS.lock().ok().and_then(|rects| {
-                    rects.iter().find(|(id, _)| *id == display).map(|(_, r)| *r)
-                });
+                let display = self
+                    .display
+                    .lock()
+                    .ok()
+                    .and_then(|d| d.clone())
+                    .unwrap_or_else(|| "default".into());
+                let rect = WINDOWS_DISPLAY_RECTS
+                    .lock()
+                    .ok()
+                    .and_then(|rects| rects.iter().find(|(id, _)| *id == display).map(|(_, r)| *r));
                 let desk = unsafe {
                     (
                         GetSystemMetrics(SM_XVIRTUALSCREEN),
@@ -1150,13 +1243,31 @@ impl InputInjector {
                 // mapped onto, (x, y, width, height).
                 let (abs_x, abs_y, flags, axes) = match rect {
                     Some(rect) if desk.2 > 0 && desk.3 > 0 => {
-                        let (ax, ay) = virtual_desk_coords(x, y, (reference_width, reference_height), rect, desk);
-                        (ax as i64, ay as i64, MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE | MOUSEEVENTF_VIRTUALDESK, desk)
+                        let (ax, ay) = virtual_desk_coords(
+                            x,
+                            y,
+                            (reference_width, reference_height),
+                            rect,
+                            desk,
+                        );
+                        (
+                            ax as i64,
+                            ay as i64,
+                            MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE | MOUSEEVENTF_VIRTUALDESK,
+                            desk,
+                        )
                     }
                     // Not known (yet): the primary monitor, as before.
                     _ => {
                         use windows::Win32::UI::WindowsAndMessaging::{SM_CXSCREEN, SM_CYSCREEN};
-                        let primary = unsafe { (0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+                        let primary = unsafe {
+                            (
+                                0,
+                                0,
+                                GetSystemMetrics(SM_CXSCREEN),
+                                GetSystemMetrics(SM_CYSCREEN),
+                            )
+                        };
                         (
                             ((x as i64 * 65535) / reference_width as i64).clamp(0, 65535),
                             ((y as i64 * 65535) / reference_height as i64).clamp(0, 65535),
@@ -1217,7 +1328,7 @@ impl InputInjector {
                                 InputEvent::new(
                                     evdev::EventType::KEY.0,
                                     linux_btn.0,
-                                    if is_press { 1 } else { 0 }
+                                    if is_press { 1 } else { 0 },
                                 ),
                                 InputEvent::new(evdev::EventType::SYNCHRONIZATION.0, 0, 0),
                             ];
@@ -1238,13 +1349,60 @@ impl InputInjector {
         #[cfg(target_os = "windows")]
         unsafe {
             let (flags, mouse_data) = match button {
-                1 => (if is_press { MOUSEEVENTF_LEFTDOWN } else { MOUSEEVENTF_LEFTUP }, 0i32),
-                2 => (if is_press { MOUSEEVENTF_MIDDLEDOWN } else { MOUSEEVENTF_MIDDLEUP }, 0i32),
-                3 => (if is_press { MOUSEEVENTF_RIGHTDOWN } else { MOUSEEVENTF_RIGHTUP }, 0i32),
-                4 => if is_press { (MOUSEEVENTF_WHEEL, 120i32) } else { return },
-                5 => if is_press { (MOUSEEVENTF_WHEEL, -120i32) } else { return },
-                8 => (if is_press { MOUSEEVENTF_XDOWN } else { MOUSEEVENTF_XUP }, 1i32), // XBUTTON1
-                9 => (if is_press { MOUSEEVENTF_XDOWN } else { MOUSEEVENTF_XUP }, 2i32), // XBUTTON2
+                1 => (
+                    if is_press {
+                        MOUSEEVENTF_LEFTDOWN
+                    } else {
+                        MOUSEEVENTF_LEFTUP
+                    },
+                    0i32,
+                ),
+                2 => (
+                    if is_press {
+                        MOUSEEVENTF_MIDDLEDOWN
+                    } else {
+                        MOUSEEVENTF_MIDDLEUP
+                    },
+                    0i32,
+                ),
+                3 => (
+                    if is_press {
+                        MOUSEEVENTF_RIGHTDOWN
+                    } else {
+                        MOUSEEVENTF_RIGHTUP
+                    },
+                    0i32,
+                ),
+                4 => {
+                    if is_press {
+                        (MOUSEEVENTF_WHEEL, 120i32)
+                    } else {
+                        return;
+                    }
+                }
+                5 => {
+                    if is_press {
+                        (MOUSEEVENTF_WHEEL, -120i32)
+                    } else {
+                        return;
+                    }
+                }
+                8 => (
+                    if is_press {
+                        MOUSEEVENTF_XDOWN
+                    } else {
+                        MOUSEEVENTF_XUP
+                    },
+                    1i32,
+                ), // XBUTTON1
+                9 => (
+                    if is_press {
+                        MOUSEEVENTF_XDOWN
+                    } else {
+                        MOUSEEVENTF_XUP
+                    },
+                    2i32,
+                ), // XBUTTON2
                 _ => return,
             };
             let input = INPUT {
@@ -1276,7 +1434,7 @@ impl InputInjector {
                         InputEvent::new(
                             evdev::EventType::KEY.0,
                             linux_key.0,
-                            if is_press { 1 } else { 0 }
+                            if is_press { 1 } else { 0 },
                         ),
                         InputEvent::new(evdev::EventType::SYNCHRONIZATION.0, 0, 0),
                     ];
@@ -1345,7 +1503,11 @@ impl InputInjector {
                     return false;
                 }
                 let events = [
-                    InputEvent::new(evdev::EventType::KEY.0, code as u16, if is_press { 1 } else { 0 }),
+                    InputEvent::new(
+                        evdev::EventType::KEY.0,
+                        code as u16,
+                        if is_press { 1 } else { 0 },
+                    ),
                     InputEvent::new(evdev::EventType::SYNCHRONIZATION.0, 0, 0),
                 ];
                 if let Ok(mut dev) = u.keyboard.lock() {
@@ -1360,7 +1522,12 @@ impl InputInjector {
                 }
                 let _lock = crate::X11_MUTEX.lock().unwrap();
                 unsafe {
-                    xtest::XTestFakeKeyEvent(x11.display, code + 8, if is_press { 1 } else { 0 }, 0);
+                    xtest::XTestFakeKeyEvent(
+                        x11.display,
+                        code + 8,
+                        if is_press { 1 } else { 0 },
+                        0,
+                    );
                     xlib::XFlush(x11.display);
                 }
                 true
@@ -1425,7 +1592,9 @@ impl InputInjector {
                     LockKey::Num => state & 0x2 != 0,
                 })
             }
-            Backend::Uinput(_) => led_state_from_sysfs(std::path::Path::new("/sys/class/leds"), lock),
+            Backend::Uinput(_) => {
+                led_state_from_sysfs(std::path::Path::new("/sys/class/leds"), lock)
+            }
         }
         #[cfg(target_os = "windows")]
         unsafe {
@@ -1494,11 +1663,19 @@ impl InputInjector {
                     for up in [false, true] {
                         inputs.push(INPUT {
                             r#type: INPUT_TYPE(1),
-                            Anonymous: INPUT_0 { ki: KEYBDINPUT {
-                                wVk: VIRTUAL_KEY(0x0D), wScan: 0,
-                                dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
-                                time: 0, dwExtraInfo: 0,
-                            } },
+                            Anonymous: INPUT_0 {
+                                ki: KEYBDINPUT {
+                                    wVk: VIRTUAL_KEY(0x0D),
+                                    wScan: 0,
+                                    dwFlags: if up {
+                                        KEYEVENTF_KEYUP
+                                    } else {
+                                        Default::default()
+                                    },
+                                    time: 0,
+                                    dwExtraInfo: 0,
+                                },
+                            },
                         });
                     }
                     continue;
@@ -1507,12 +1684,20 @@ impl InputInjector {
                 for &unit in ch.encode_utf16(&mut units).iter() {
                     for up in [false, true] {
                         let mut flags = KEYEVENTF_UNICODE;
-                        if up { flags |= KEYEVENTF_KEYUP; }
+                        if up {
+                            flags |= KEYEVENTF_KEYUP;
+                        }
                         inputs.push(INPUT {
                             r#type: INPUT_TYPE(1),
-                            Anonymous: INPUT_0 { ki: KEYBDINPUT {
-                                wVk: VIRTUAL_KEY(0), wScan: unit, dwFlags: flags, time: 0, dwExtraInfo: 0,
-                            } },
+                            Anonymous: INPUT_0 {
+                                ki: KEYBDINPUT {
+                                    wVk: VIRTUAL_KEY(0),
+                                    wScan: unit,
+                                    dwFlags: flags,
+                                    time: 0,
+                                    dwExtraInfo: 0,
+                                },
+                            },
                         });
                     }
                 }
@@ -1576,7 +1761,10 @@ fn mouse_button_to_linux_keycode(button: u32) -> Option<KeyCode> {
 /// divide, Num Lock, and the right-hand Ctrl and Alt.
 #[cfg(any(target_os = "windows", test))]
 fn vk_is_extended(vk: u16) -> bool {
-    matches!(vk, 0x21..=0x28 | 0x2D | 0x2E | 0x5B | 0x5C | 0x5D | 0x6F | 0x90 | 0xA3 | 0xA5)
+    matches!(
+        vk,
+        0x21..=0x28 | 0x2D | 0x2E | 0x5B | 0x5C | 0x5D | 0x6F | 0x90 | 0xA3 | 0xA5
+    )
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -1622,7 +1810,10 @@ mod extended_key_tests {
             assert!(vk_is_extended(vk), "{:#x}", vk);
         }
         // Letters, digits, the keypad digits, left modifiers, Enter, Shift.
-        for vk in [0x41, 0x30, 0x60, 0x64, 0x69, 0xA0, 0xA1, 0xA2, 0xA4, 0x0D, 0x10, 0x11, 0x12, 0x20, 0x70] {
+        for vk in [
+            0x41, 0x30, 0x60, 0x64, 0x69, 0xA0, 0xA1, 0xA2, 0xA4, 0x0D, 0x10, 0x11, 0x12, 0x20,
+            0x70,
+        ] {
             assert!(!vk_is_extended(vk), "{:#x}", vk);
         }
     }
@@ -1634,8 +1825,8 @@ mod extended_key_tests {
 fn char_keysym(ch: char) -> xlib::KeySym {
     match ch {
         '\n' | '\r' => 0xff0d, // Return
-        '\t' => 0xff09,         // Tab
-        '\u{8}' => 0xff08,      // BackSpace
+        '\t' => 0xff09,        // Tab
+        '\u{8}' => 0xff08,     // BackSpace
         c if (c as u32) >= 0x20 && (c as u32) <= 0x7e => c as xlib::KeySym,
         c if (c as u32) >= 0xa0 && (c as u32) <= 0xff => c as xlib::KeySym,
         c => 0x0100_0000 + c as xlib::KeySym,
@@ -1645,7 +1836,11 @@ fn char_keysym(ch: char) -> xlib::KeySym {
 #[cfg(target_os = "linux")]
 unsafe fn x11_key(x11: &X11Backend, keycode: u8, shift: bool) {
     let d = x11.display;
-    let shift_code = if shift { xlib::XKeysymToKeycode(d, 0xffe1 /* Shift_L */) } else { 0 };
+    let shift_code = if shift {
+        xlib::XKeysymToKeycode(d, 0xffe1 /* Shift_L */)
+    } else {
+        0
+    };
     if shift_code > 0 {
         xtest::XTestFakeKeyEvent(d, shift_code as u32, 1, 0);
     }
@@ -1673,7 +1868,9 @@ unsafe fn x11_type_char(x11: &X11Backend, ch: char) {
             return;
         }
     }
-    let Ok(mut spare) = x11.spare_keys.lock() else { return };
+    let Ok(mut spare) = x11.spare_keys.lock() else {
+        return;
+    };
     if spare.codes.is_none() {
         spare.codes = Some(x11_spare_keycodes(d));
     }
@@ -1722,14 +1919,44 @@ unsafe fn x11_spare_keycodes(d: *mut xlib::Display) -> Vec<u8> {
 #[cfg(target_os = "linux")]
 fn ascii_us_key(ch: char) -> Option<(KeyCode, bool)> {
     const LETTERS: [KeyCode; 26] = [
-        KeyCode::KEY_A, KeyCode::KEY_B, KeyCode::KEY_C, KeyCode::KEY_D, KeyCode::KEY_E, KeyCode::KEY_F, KeyCode::KEY_G,
-        KeyCode::KEY_H, KeyCode::KEY_I, KeyCode::KEY_J, KeyCode::KEY_K, KeyCode::KEY_L, KeyCode::KEY_M, KeyCode::KEY_N,
-        KeyCode::KEY_O, KeyCode::KEY_P, KeyCode::KEY_Q, KeyCode::KEY_R, KeyCode::KEY_S, KeyCode::KEY_T, KeyCode::KEY_U,
-        KeyCode::KEY_V, KeyCode::KEY_W, KeyCode::KEY_X, KeyCode::KEY_Y, KeyCode::KEY_Z,
+        KeyCode::KEY_A,
+        KeyCode::KEY_B,
+        KeyCode::KEY_C,
+        KeyCode::KEY_D,
+        KeyCode::KEY_E,
+        KeyCode::KEY_F,
+        KeyCode::KEY_G,
+        KeyCode::KEY_H,
+        KeyCode::KEY_I,
+        KeyCode::KEY_J,
+        KeyCode::KEY_K,
+        KeyCode::KEY_L,
+        KeyCode::KEY_M,
+        KeyCode::KEY_N,
+        KeyCode::KEY_O,
+        KeyCode::KEY_P,
+        KeyCode::KEY_Q,
+        KeyCode::KEY_R,
+        KeyCode::KEY_S,
+        KeyCode::KEY_T,
+        KeyCode::KEY_U,
+        KeyCode::KEY_V,
+        KeyCode::KEY_W,
+        KeyCode::KEY_X,
+        KeyCode::KEY_Y,
+        KeyCode::KEY_Z,
     ];
     const DIGITS: [KeyCode; 10] = [
-        KeyCode::KEY_0, KeyCode::KEY_1, KeyCode::KEY_2, KeyCode::KEY_3, KeyCode::KEY_4,
-        KeyCode::KEY_5, KeyCode::KEY_6, KeyCode::KEY_7, KeyCode::KEY_8, KeyCode::KEY_9,
+        KeyCode::KEY_0,
+        KeyCode::KEY_1,
+        KeyCode::KEY_2,
+        KeyCode::KEY_3,
+        KeyCode::KEY_4,
+        KeyCode::KEY_5,
+        KeyCode::KEY_6,
+        KeyCode::KEY_7,
+        KeyCode::KEY_8,
+        KeyCode::KEY_9,
     ];
     Some(match ch {
         'a'..='z' => (LETTERS[ch as usize - 'a' as usize], false),
@@ -1738,20 +1965,37 @@ fn ascii_us_key(ch: char) -> Option<(KeyCode, bool)> {
         ' ' => (KeyCode::KEY_SPACE, false),
         '\n' | '\r' => (KeyCode::KEY_ENTER, false),
         '\t' => (KeyCode::KEY_TAB, false),
-        '-' => (KeyCode::KEY_MINUS, false), '_' => (KeyCode::KEY_MINUS, true),
-        '=' => (KeyCode::KEY_EQUAL, false), '+' => (KeyCode::KEY_EQUAL, true),
-        '[' => (KeyCode::KEY_LEFTBRACE, false), '{' => (KeyCode::KEY_LEFTBRACE, true),
-        ']' => (KeyCode::KEY_RIGHTBRACE, false), '}' => (KeyCode::KEY_RIGHTBRACE, true),
-        '\\' => (KeyCode::KEY_BACKSLASH, false), '|' => (KeyCode::KEY_BACKSLASH, true),
-        ';' => (KeyCode::KEY_SEMICOLON, false), ':' => (KeyCode::KEY_SEMICOLON, true),
-        '\'' => (KeyCode::KEY_APOSTROPHE, false), '"' => (KeyCode::KEY_APOSTROPHE, true),
-        '`' => (KeyCode::KEY_GRAVE, false), '~' => (KeyCode::KEY_GRAVE, true),
-        ',' => (KeyCode::KEY_COMMA, false), '<' => (KeyCode::KEY_COMMA, true),
-        '.' => (KeyCode::KEY_DOT, false), '>' => (KeyCode::KEY_DOT, true),
-        '/' => (KeyCode::KEY_SLASH, false), '?' => (KeyCode::KEY_SLASH, true),
-        '!' => (KeyCode::KEY_1, true), '@' => (KeyCode::KEY_2, true), '#' => (KeyCode::KEY_3, true),
-        '$' => (KeyCode::KEY_4, true), '%' => (KeyCode::KEY_5, true), '^' => (KeyCode::KEY_6, true),
-        '&' => (KeyCode::KEY_7, true), '*' => (KeyCode::KEY_8, true), '(' => (KeyCode::KEY_9, true),
+        '-' => (KeyCode::KEY_MINUS, false),
+        '_' => (KeyCode::KEY_MINUS, true),
+        '=' => (KeyCode::KEY_EQUAL, false),
+        '+' => (KeyCode::KEY_EQUAL, true),
+        '[' => (KeyCode::KEY_LEFTBRACE, false),
+        '{' => (KeyCode::KEY_LEFTBRACE, true),
+        ']' => (KeyCode::KEY_RIGHTBRACE, false),
+        '}' => (KeyCode::KEY_RIGHTBRACE, true),
+        '\\' => (KeyCode::KEY_BACKSLASH, false),
+        '|' => (KeyCode::KEY_BACKSLASH, true),
+        ';' => (KeyCode::KEY_SEMICOLON, false),
+        ':' => (KeyCode::KEY_SEMICOLON, true),
+        '\'' => (KeyCode::KEY_APOSTROPHE, false),
+        '"' => (KeyCode::KEY_APOSTROPHE, true),
+        '`' => (KeyCode::KEY_GRAVE, false),
+        '~' => (KeyCode::KEY_GRAVE, true),
+        ',' => (KeyCode::KEY_COMMA, false),
+        '<' => (KeyCode::KEY_COMMA, true),
+        '.' => (KeyCode::KEY_DOT, false),
+        '>' => (KeyCode::KEY_DOT, true),
+        '/' => (KeyCode::KEY_SLASH, false),
+        '?' => (KeyCode::KEY_SLASH, true),
+        '!' => (KeyCode::KEY_1, true),
+        '@' => (KeyCode::KEY_2, true),
+        '#' => (KeyCode::KEY_3, true),
+        '$' => (KeyCode::KEY_4, true),
+        '%' => (KeyCode::KEY_5, true),
+        '^' => (KeyCode::KEY_6, true),
+        '&' => (KeyCode::KEY_7, true),
+        '*' => (KeyCode::KEY_8, true),
+        '(' => (KeyCode::KEY_9, true),
         ')' => (KeyCode::KEY_0, true),
         _ => return None,
     })
@@ -1761,13 +2005,21 @@ fn ascii_us_key(ch: char) -> Option<(KeyCode, bool)> {
 fn uinput_tap(u: &UinputInjector, key: KeyCode, shift: bool) {
     let mut events = Vec::new();
     if shift {
-        events.push(InputEvent::new(evdev::EventType::KEY.0, KeyCode::KEY_LEFTSHIFT.0, 1));
+        events.push(InputEvent::new(
+            evdev::EventType::KEY.0,
+            KeyCode::KEY_LEFTSHIFT.0,
+            1,
+        ));
     }
     events.push(InputEvent::new(evdev::EventType::KEY.0, key.0, 1));
     events.push(InputEvent::new(evdev::EventType::SYNCHRONIZATION.0, 0, 0));
     events.push(InputEvent::new(evdev::EventType::KEY.0, key.0, 0));
     if shift {
-        events.push(InputEvent::new(evdev::EventType::KEY.0, KeyCode::KEY_LEFTSHIFT.0, 0));
+        events.push(InputEvent::new(
+            evdev::EventType::KEY.0,
+            KeyCode::KEY_LEFTSHIFT.0,
+            0,
+        ));
     }
     events.push(InputEvent::new(evdev::EventType::SYNCHRONIZATION.0, 0, 0));
     if let Ok(mut dev) = u.keyboard.lock() {
@@ -2029,7 +2281,12 @@ mod named_output_tests {
         ]}"#;
         assert_eq!(
             kscreen_output_named(text, "HDMI-A-2"),
-            Some(ScreenRegion { x: 1920, y: 0, width: 1920, height: 1080 })
+            Some(ScreenRegion {
+                x: 1920,
+                y: 0,
+                width: 1920,
+                height: 1080
+            })
         );
         assert_eq!(kscreen_output_named(text, "DP-2").map(|r| r.x), Some(0));
         assert_eq!(kscreen_output_named(text, "1920x1080@60"), None);
@@ -2041,7 +2298,12 @@ mod named_output_tests {
         let text = "Monitors: 2\n 0: +*DP-2 1920/527x1080/296+0+0  DP-2\n 1: +HDMI-A-2 1920/600x1080/340+1920+0  HDMI-A-2\n";
         assert_eq!(
             xrandr_monitor_named(text, "HDMI-A-2"),
-            Some(ScreenRegion { x: 1920, y: 0, width: 1920, height: 1080 })
+            Some(ScreenRegion {
+                x: 1920,
+                y: 0,
+                width: 1920,
+                height: 1080
+            })
         );
         assert_eq!(xrandr_monitor_named(text, "DP-1"), None);
     }
@@ -2059,7 +2321,12 @@ mod layout_tests {
         assert_eq!(parse_kscreen_output(hdmi), None);
         assert_eq!(
             parse_kscreen_output(DP2),
-            Some(ScreenRegion { x: 0, y: 0, width: 1920, height: 1080 })
+            Some(ScreenRegion {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080
+            })
         );
     }
 
@@ -2068,12 +2335,22 @@ mod layout_tests {
         let side = r#"{"enabled": true, "pos": {"x": 1920, "y": 0}, "replicationSource": 0, "rotation": 1, "scale": 2, "size": {"height": 2160, "width": 3840}}"#;
         assert_eq!(
             parse_kscreen_output(side),
-            Some(ScreenRegion { x: 1920, y: 0, width: 1920, height: 1080 })
+            Some(ScreenRegion {
+                x: 1920,
+                y: 0,
+                width: 1920,
+                height: 1080
+            })
         );
         let rotated = r#"{"enabled": true, "pos": {"x": 0, "y": 0}, "rotation": 2, "scale": 1, "size": {"height": 1080, "width": 1920}}"#;
         assert_eq!(
             parse_kscreen_output(rotated),
-            Some(ScreenRegion { x: 0, y: 0, width: 1080, height: 1920 })
+            Some(ScreenRegion {
+                x: 0,
+                y: 0,
+                width: 1080,
+                height: 1920
+            })
         );
         let disabled = r#"{"enabled": false, "pos": {"x": 0, "y": 0}, "scale": 1, "size": {"height": 1080, "width": 1920}}"#;
         assert_eq!(parse_kscreen_output(disabled), None);
@@ -2107,7 +2384,10 @@ mod virtual_desk_tests {
         let (xl, _) = virtual_desk_coords(-100, 10, (1920, 1080), primary, DESK);
         assert!(xl < x0);
         // Far past the desktop: held to its edge.
-        assert_eq!(virtual_desk_coords(99999, 99999, (1920, 1080), primary, DESK), (65535, 65535));
+        assert_eq!(
+            virtual_desk_coords(99999, 99999, (1920, 1080), primary, DESK),
+            (65535, 65535)
+        );
     }
 }
 
@@ -2116,7 +2396,12 @@ mod display_mapping_tests {
     use super::*;
 
     fn r(x: i32, w: i32) -> ScreenRegion {
-        ScreenRegion { x, y: 0, width: w, height: 1080 }
+        ScreenRegion {
+            x,
+            y: 0,
+            width: w,
+            height: 1080,
+        }
     }
 
     #[test]
@@ -2128,7 +2413,11 @@ mod display_mapping_tests {
         let (dp, _) = map_to_abs_axes(Some("test:DP-2"), 0, 540, 1920, 1080);
         let (hdmi, _) = map_to_abs_axes(Some("test:HDMI-A-2"), 0, 540, 1920, 1080);
         assert!(dp < ABS_MAX_WIDTH / 100, "{}", dp);
-        assert!((hdmi - ABS_MAX_WIDTH / 2).abs() < ABS_MAX_WIDTH / 100, "{}", hdmi);
+        assert!(
+            (hdmi - ABS_MAX_WIDTH / 2).abs() < ABS_MAX_WIDTH / 100,
+            "{}",
+            hdmi
+        );
         // Not told a display (or an unknown one): the last capture's.
         let (last, _) = map_to_abs_axes(None, 0, 540, 1920, 1080);
         assert_eq!(last, hdmi);
@@ -2137,7 +2426,11 @@ mod display_mapping_tests {
         // Past the right edge of the left monitor's picture: on into the
         // right one; past the desktop's edge: held there.
         let (past, _) = map_to_abs_axes(Some("test:DP-2"), 1920 + 960, 540, 1920, 1080);
-        assert!((past - ABS_MAX_WIDTH * 3 / 4).abs() < ABS_MAX_WIDTH / 100, "{}", past);
+        assert!(
+            (past - ABS_MAX_WIDTH * 3 / 4).abs() < ABS_MAX_WIDTH / 100,
+            "{}",
+            past
+        );
         let (beyond, _) = map_to_abs_axes(Some("test:HDMI-A-2"), 5000, 540, 1920, 1080);
         assert_eq!(beyond, ABS_MAX_WIDTH);
         let (left, _) = map_to_abs_axes(Some("test:DP-2"), -500, 540, 1920, 1080);
@@ -2169,7 +2462,10 @@ mod pointer_placing_tests {
         let second = (-2560, 0, 0, 1440);
         // The centre of the second monitor's picture...
         let (ax, ay) = virtual_desk_coords(640, 360, (1280, 720), second, desk);
-        let at = (absolute_to_pixel(ax, desk.0, desk.2), absolute_to_pixel(ay, desk.1, desk.3));
+        let at = (
+            absolute_to_pixel(ax, desk.0, desk.2),
+            absolute_to_pixel(ay, desk.1, desk.3),
+        );
         // ...is the centre of that monitor, not a point on the primary one.
         assert!(!missed(at, (-1280, 720)), "{at:?}");
         assert!(at.0 < 0);

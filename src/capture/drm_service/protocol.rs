@@ -195,7 +195,11 @@ pub struct WireFrame {
 impl WireFrame {
     /// Number of descriptors the packet must carry.
     pub fn fd_count(&self) -> usize {
-        self.planes.iter().map(|p| p.fd_index as usize + 1).max().unwrap_or(0)
+        self.planes
+            .iter()
+            .map(|p| p.fd_index as usize + 1)
+            .max()
+            .unwrap_or(0)
     }
 }
 
@@ -232,7 +236,11 @@ pub enum Message {
     ListDisplays,
     /// Client → service: stream `display_id` at up to `max_fps`, with at most
     /// `max_in_flight` frames not yet acknowledged.
-    Start { display_id: u64, max_fps: u32, max_in_flight: u32 },
+    Start {
+        display_id: u64,
+        max_fps: u32,
+        max_in_flight: u32,
+    },
     /// Client → service: stop streaming (the connection stays).
     Stop,
     /// Service → client, with the plane descriptors.
@@ -376,9 +384,15 @@ pub fn encode(msg: &Message) -> Result<Vec<u8>, ProtoError> {
             w.u16(*version);
             w.u16(0);
         }
-        Message::DisplayList(list) | Message::DisplaysChanged(list) => encode_displays(&mut w, list)?,
+        Message::DisplayList(list) | Message::DisplaysChanged(list) => {
+            encode_displays(&mut w, list)?
+        }
         Message::ListDisplays | Message::Stop => {}
-        Message::Start { display_id, max_fps, max_in_flight } => {
+        Message::Start {
+            display_id,
+            max_fps,
+            max_in_flight,
+        } => {
             w.u64(*display_id);
             w.u32(*max_fps);
             w.u32(*max_in_flight);
@@ -494,7 +508,11 @@ impl<'a> Reader<'a> {
         Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
     }
     fn str(&mut self, max: usize, what: &'static str) -> Result<String, ProtoError> {
-        let len = if max > u8::MAX as usize { self.u16()? as usize } else { self.u8()? as usize };
+        let len = if max > u8::MAX as usize {
+            self.u16()? as usize
+        } else {
+            self.u8()? as usize
+        };
         if len > max {
             return Err(ProtoError::Limit(what));
         }
@@ -540,7 +558,10 @@ pub fn decode(buf: &[u8], fds: usize) -> Result<Message, ProtoError> {
     let ty = r.u16()?;
     let flags = r.u16()?;
     if len != buf.len() {
-        return Err(ProtoError::LengthMismatch { header: len, actual: buf.len() });
+        return Err(ProtoError::LengthMismatch {
+            header: len,
+            actual: buf.len(),
+        });
     }
     if flags != 0 {
         return Err(ProtoError::BadFlags(flags));
@@ -571,7 +592,11 @@ pub fn decode(buf: &[u8], fds: usize) -> Result<Message, ProtoError> {
             if max_in_flight == 0 || max_in_flight > MAX_IN_FLIGHT {
                 return Err(ProtoError::BadValue("max_in_flight"));
             }
-            Message::Start { display_id, max_fps, max_in_flight }
+            Message::Start {
+                display_id,
+                max_fps,
+                max_in_flight,
+            }
         }
         MessageType::Frame => {
             let seq = r.u64()?;
@@ -592,7 +617,11 @@ pub fn decode(buf: &[u8], fds: usize) -> Result<Message, ProtoError> {
             }
             let mut planes = Vec::with_capacity(n);
             for _ in 0..n {
-                let p = WirePlane { fd_index: r.u32()?, offset: r.u32()?, stride: r.u32()? };
+                let p = WirePlane {
+                    fd_index: r.u32()?,
+                    offset: r.u32()?,
+                    stride: r.u32()?,
+                };
                 if p.fd_index as usize >= MAX_PLANES {
                     return Err(ProtoError::Limit("descriptor index"));
                 }
@@ -640,7 +669,8 @@ pub fn decode(buf: &[u8], fds: usize) -> Result<Message, ProtoError> {
             let height = r.u32()?;
             let generation = r.u32()?;
             let image = if has_image {
-                if width == 0 || height == 0 || width > MAX_CURSOR_SIDE || height > MAX_CURSOR_SIDE {
+                if width == 0 || height == 0 || width > MAX_CURSOR_SIDE || height > MAX_CURSOR_SIDE
+                {
                     return Err(ProtoError::Limit("cursor size"));
                 }
                 Some(r.take((width * height * 4) as usize)?.to_vec())
@@ -716,18 +746,28 @@ mod tests {
             crop_w: 1920,
             crop_h: 1080,
             planes: (0..planes)
-                .map(|i| WirePlane { fd_index: i as u32, offset: i as u32 * 4096, stride: 7680 })
+                .map(|i| WirePlane {
+                    fd_index: i as u32,
+                    offset: i as u32 * 4096,
+                    stride: 7680,
+                })
                 .collect(),
         }
     }
 
     fn all_messages() -> Vec<Message> {
         vec![
-            Message::Hello { version: PROTOCOL_VERSION },
+            Message::Hello {
+                version: PROTOCOL_VERSION,
+            },
             Message::DisplayList(vec![display(1), display(2)]),
             Message::DisplaysChanged(vec![]),
             Message::ListDisplays,
-            Message::Start { display_id: 5, max_fps: 60, max_in_flight: 2 },
+            Message::Start {
+                display_id: 5,
+                max_fps: 60,
+                max_in_flight: 2,
+            },
             Message::Stop,
             Message::Frame(frame(1)),
             Message::Frame(frame(3)),
@@ -756,8 +796,14 @@ mod tests {
                 generation: 3,
                 image: None,
             }),
-            Message::Status { display_id: 9, code: StatusCode::NoFramebuffer },
-            Message::Error { code: ErrorCode::Unauthorized, message: "not the active session".into() },
+            Message::Status {
+                display_id: 9,
+                code: StatusCode::NoFramebuffer,
+            },
+            Message::Error {
+                code: ErrorCode::Unauthorized,
+                message: "not the active session".into(),
+            },
         ]
     }
 
@@ -765,7 +811,10 @@ mod tests {
     fn round_trip_every_message() {
         for msg in all_messages() {
             let bytes = encode(&msg).unwrap();
-            assert_eq!(u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize, bytes.len());
+            assert_eq!(
+                u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize,
+                bytes.len()
+            );
             let back = decode(&bytes, msg.fd_count()).unwrap();
             assert_eq!(back, msg);
         }
@@ -782,7 +831,12 @@ mod tests {
                 if cut >= 4 {
                     short[..4].copy_from_slice(&(cut as u32).to_le_bytes());
                 }
-                assert!(decode(&short, msg.fd_count()).is_err(), "{:?} cut at {}", msg.kind(), cut);
+                assert!(
+                    decode(&short, msg.fd_count()).is_err(),
+                    "{:?} cut at {}",
+                    msg.kind(),
+                    cut
+                );
             }
         }
     }
@@ -791,7 +845,10 @@ mod tests {
     fn trailing_bytes_and_length_mismatch_are_refused() {
         let mut bytes = encode(&Message::Stop).unwrap();
         bytes.push(0);
-        assert!(matches!(decode(&bytes, 0), Err(ProtoError::LengthMismatch { .. })));
+        assert!(matches!(
+            decode(&bytes, 0),
+            Err(ProtoError::LengthMismatch { .. })
+        ));
         let len = bytes.len() as u32;
         bytes[..4].copy_from_slice(&len.to_le_bytes());
         assert_eq!(decode(&bytes, 0), Err(ProtoError::TrailingBytes(1)));
@@ -802,17 +859,38 @@ mod tests {
         let msg = Message::Frame(frame(2));
         let bytes = encode(&msg).unwrap();
         assert!(decode(&bytes, 2).is_ok());
-        assert_eq!(decode(&bytes, 1), Err(ProtoError::FdCount { expected: 2, got: 1 }));
-        assert_eq!(decode(&bytes, 3), Err(ProtoError::FdCount { expected: 2, got: 3 }));
+        assert_eq!(
+            decode(&bytes, 1),
+            Err(ProtoError::FdCount {
+                expected: 2,
+                got: 1
+            })
+        );
+        assert_eq!(
+            decode(&bytes, 3),
+            Err(ProtoError::FdCount {
+                expected: 2,
+                got: 3
+            })
+        );
         // Descriptors on a message that carries none are refused too.
         let stop = encode(&Message::Stop).unwrap();
-        assert_eq!(decode(&stop, 1), Err(ProtoError::FdCount { expected: 0, got: 1 }));
+        assert_eq!(
+            decode(&stop, 1),
+            Err(ProtoError::FdCount {
+                expected: 0,
+                got: 1
+            })
+        );
     }
 
     #[test]
     fn limits_are_enforced() {
         let many: Vec<_> = (0..MAX_DISPLAYS as u32 + 1).map(display).collect();
-        assert_eq!(encode(&Message::DisplayList(many)), Err(ProtoError::Limit("displays")));
+        assert_eq!(
+            encode(&Message::DisplayList(many)),
+            Err(ProtoError::Limit("displays"))
+        );
         let mut long = display(1);
         long.name = "x".repeat(MAX_NAME + 1);
         assert!(encode(&Message::DisplayList(vec![long])).is_err());
@@ -842,7 +920,12 @@ mod tests {
 
         // Start values out of range.
         for (fps, inflight) in [(0, 1), (MAX_FPS + 1, 1), (60, 0), (60, MAX_IN_FLIGHT + 1)] {
-            let mut bytes = encode(&Message::Start { display_id: 1, max_fps: 60, max_in_flight: 1 }).unwrap();
+            let mut bytes = encode(&Message::Start {
+                display_id: 1,
+                max_fps: 60,
+                max_in_flight: 1,
+            })
+            .unwrap();
             bytes[16..20].copy_from_slice(&fps.to_le_bytes());
             bytes[20..24].copy_from_slice(&(inflight as u32).to_le_bytes());
             assert!(decode(&bytes, 0).is_err());
@@ -875,7 +958,10 @@ mod tests {
 
     #[test]
     fn long_error_text_is_truncated_not_refused() {
-        let msg = Message::Error { code: ErrorCode::Internal, message: "é".repeat(400) };
+        let msg = Message::Error {
+            code: ErrorCode::Internal,
+            message: "é".repeat(400),
+        };
         let bytes = encode(&msg).unwrap();
         match decode(&bytes, 0).unwrap() {
             Message::Error { message, .. } => assert!(message.len() <= MAX_ERROR_MSG),

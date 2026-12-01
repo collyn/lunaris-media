@@ -21,22 +21,22 @@ pub mod dmabuf_caps;
 #[cfg(target_os = "linux")]
 pub mod drm_service;
 #[cfg(target_os = "linux")]
+pub mod egl_import;
+#[cfg(target_os = "linux")]
 pub mod linux_drm;
 #[cfg(target_os = "linux")]
 pub mod linux_nvfbc;
-/// NvFBC bindings, loaded with dlopen so the agent runs without the NVIDIA driver.
-#[cfg(target_os = "linux")]
-mod nvfbc;
 #[cfg(target_os = "linux")]
 pub mod linux_wayland;
 #[cfg(target_os = "linux")]
 pub mod linux_x11;
-#[cfg(target_os = "linux")]
-pub mod egl_import;
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_sck;
+/// NvFBC bindings, loaded with dlopen so the agent runs without the NVIDIA driver.
+#[cfg(target_os = "linux")]
+mod nvfbc;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
@@ -199,7 +199,9 @@ pub trait ScreenCapture: Send {
 #[cfg(target_os = "linux")]
 fn has_cap_sys_admin() -> bool {
     const CAP_SYS_ADMIN: u32 = 21;
-    let Ok(status) = std::fs::read_to_string("/proc/self/status") else { return false };
+    let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
+        return false;
+    };
     status
         .lines()
         .filter(|l| l.starts_with("CapEff:") || l.starts_with("CapPrm:"))
@@ -242,7 +244,8 @@ impl WaylandCapturePreference {
 }
 
 /// 0 = Auto, 1 = Portal.
-static WAYLAND_CAPTURE_PREFERENCE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static WAYLAND_CAPTURE_PREFERENCE: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(0);
 
 /// Sets the [`WaylandCapturePreference`] for this process; capture backends
 /// created afterwards follow it. `LUNARIS_CAPTURE` (a developer override)
@@ -307,13 +310,21 @@ fn wayland_plan(env: &str, preference: WaylandCapturePreference) -> WaylandPlan 
     let unknown_env = (forced.is_none() && !env.is_empty()).then_some(env);
     let mut order = match (forced, preference) {
         (None, WaylandCapturePreference::Portal) => vec![WaylandBackend::Portal],
-        _ => vec![WaylandBackend::Service, WaylandBackend::Kms, WaylandBackend::Portal],
+        _ => vec![
+            WaylandBackend::Service,
+            WaylandBackend::Kms,
+            WaylandBackend::Portal,
+        ],
     };
     if let Some(f) = forced {
         order.retain(|b| *b != f);
         order.insert(0, f);
     }
-    WaylandPlan { order, forced, unknown_env }
+    WaylandPlan {
+        order,
+        forced,
+        unknown_env,
+    }
 }
 
 /// Wayland backends in order; `None` falls through to X11.
@@ -333,7 +344,10 @@ fn wayland_capture() -> Option<Box<dyn ScreenCapture>> {
     let preference = wayland_capture_preference();
     let plan = wayland_plan(&env, preference);
     if let Some(unknown) = &plan.unknown_env {
-        log::warn!("LUNARIS_CAPTURE={} is not one of service, kms, portal; ignoring it", unknown);
+        log::warn!(
+            "LUNARIS_CAPTURE={} is not one of service, kms, portal; ignoring it",
+            unknown
+        );
     }
     match plan.forced {
         Some(f) => log::info!(
@@ -341,7 +355,11 @@ fn wayland_capture() -> Option<Box<dyn ScreenCapture>> {
             f,
             preference.as_str()
         ),
-        None => log::info!("Wayland capture preference \"{}\": trying {:?}", preference.as_str(), plan.order),
+        None => log::info!(
+            "Wayland capture preference \"{}\": trying {:?}",
+            preference.as_str(),
+            plan.order
+        ),
     }
     for backend in plan.order {
         let is_forced = Some(backend) == plan.forced;
@@ -361,7 +379,9 @@ fn wayland_capture() -> Option<Box<dyn ScreenCapture>> {
                         );
                         return Some(Box::new(c));
                     }
-                    Err(e) if is_forced => log::warn!("LUNARIS_CAPTURE=service but {}; trying others", e),
+                    Err(e) if is_forced => {
+                        log::warn!("LUNARIS_CAPTURE=service but {}; trying others", e)
+                    }
                     Err(e) => log::info!("Capture service not usable: {}", e),
                 }
             }
@@ -381,7 +401,10 @@ fn wayland_capture() -> Option<Box<dyn ScreenCapture>> {
                 log::info!("Using the XDG portal (PipeWire) on Wayland: the first session asks on this screen");
                 match linux_wayland::PipeWireCapture::new() {
                     Ok(pw) => return Some(Box::new(pw)),
-                    Err(e) => log::warn!("PipeWire not available on Wayland: {}, trying X11 fallback", e),
+                    Err(e) => log::warn!(
+                        "PipeWire not available on Wayland: {}, trying X11 fallback",
+                        e
+                    ),
                 }
             }
         }
@@ -398,9 +421,7 @@ fn wayland_capture() -> Option<Box<dyn ScreenCapture>> {
 pub fn create_screen_capture() -> Result<Box<dyn ScreenCapture>, MediaError> {
     #[cfg(target_os = "linux")]
     {
-        let is_wayland = std::env::var("XDG_SESSION_TYPE")
-            .unwrap_or_default()
-            == "wayland";
+        let is_wayland = std::env::var("XDG_SESSION_TYPE").unwrap_or_default() == "wayland";
 
         if is_wayland {
             if let Some(capture) = wayland_capture() {
@@ -472,9 +493,7 @@ pub fn create_screen_capture() -> Result<Box<dyn ScreenCapture>, MediaError> {
 pub async fn list_displays_for_capabilities() -> Result<Vec<DisplayInfo>, MediaError> {
     #[cfg(target_os = "linux")]
     {
-        let is_wayland = std::env::var("XDG_SESSION_TYPE")
-            .unwrap_or_default()
-            == "wayland";
+        let is_wayland = std::env::var("XDG_SESSION_TYPE").unwrap_or_default() == "wayland";
 
         // NvFBC lightweight enumeration is X11-only — skip on Wayland
         if !is_wayland {
@@ -514,7 +533,14 @@ mod tests {
     #[test]
     fn auto_without_override_is_service_kms_portal() {
         let plan = wayland_plan("", Pref::Auto);
-        assert_eq!(plan, WaylandPlan { order: vec![Service, Kms, Portal], forced: None, unknown_env: None });
+        assert_eq!(
+            plan,
+            WaylandPlan {
+                order: vec![Service, Kms, Portal],
+                forced: None,
+                unknown_env: None
+            }
+        );
     }
 
     #[test]

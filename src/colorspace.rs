@@ -96,7 +96,11 @@ impl StreamColorspace {
 /// Field comments in the reference (src/video.h:44, 46):
 /// `encoderCscMode`: "Requested color range and SDR colorspace; HDR always uses BT.2020 and ST2084."
 /// `dynamicRange`: "Encoding color depth: 0 = 8-bit, 1 = 10-bit."
-pub fn from_client_config(encoder_csc_mode: i32, dynamic_range: i32, hdr_display: bool) -> StreamColorspace {
+pub fn from_client_config(
+    encoder_csc_mode: i32,
+    dynamic_range: i32,
+    hdr_display: bool,
+) -> StreamColorspace {
     // Reference lines 55-80: HDR is selected only when dynamicRange > 0 and the display is HDR.
     let mut colorspace = if dynamic_range > 0 && hdr_display {
         // Rec. 2020 with ST 2084 perceptual quantizer (line 57)
@@ -427,9 +431,18 @@ mod tests {
     #[test]
     fn from_client_config_unknown_csc_falls_back_to_rec709() {
         // csc >> 1 == 3 (csc 6, 7) and negative values hit the default branch (line 75-78).
-        assert_eq!(from_client_config(6, 1, false).colorspace, Colorspace::Rec709);
-        assert_eq!(from_client_config(7, 0, false).colorspace, Colorspace::Rec709);
-        assert_eq!(from_client_config(-2, 1, false).colorspace, Colorspace::Rec709);
+        assert_eq!(
+            from_client_config(6, 1, false).colorspace,
+            Colorspace::Rec709
+        );
+        assert_eq!(
+            from_client_config(7, 0, false).colorspace,
+            Colorspace::Rec709
+        );
+        assert_eq!(
+            from_client_config(-2, 1, false).colorspace,
+            Colorspace::Rec709
+        );
         // Full range bit of an unknown csc is still taken from bit 0.
         assert!(from_client_config(7, 1, false).full_range);
     }
@@ -437,19 +450,34 @@ mod tests {
     #[test]
     fn from_client_config_unknown_dynamic_range_falls_back_to_10bit() {
         // Lines 93-96: any dynamicRange other than 0 or 1 gives 10-bit.
-        assert_eq!(from_client_config(0, 2, false), sc(Colorspace::Rec601, false, 10));
+        assert_eq!(
+            from_client_config(0, 2, false),
+            sc(Colorspace::Rec601, false, 10)
+        );
         // encoderCscMode 4 gives csc >> 1 == 2, which is Bt2020Sdr (2 would give Rec. 709).
-        assert_eq!(from_client_config(4, -1, false), sc(Colorspace::Bt2020Sdr, false, 10));
+        assert_eq!(
+            from_client_config(4, -1, false),
+            sc(Colorspace::Bt2020Sdr, false, 10)
+        );
         // dynamicRange 2 with HDR display is still > 0, so it selects Bt2020 (line 55).
-        assert_eq!(from_client_config(0, 2, true), sc(Colorspace::Bt2020, false, 10));
+        assert_eq!(
+            from_client_config(0, 2, true),
+            sc(Colorspace::Bt2020, false, 10)
+        );
     }
 
     #[test]
     fn from_client_config_bt2020sdr_8bit_falls_back_to_rec709() {
         // Lines 99-102
-        assert_eq!(from_client_config(4, 0, false), sc(Colorspace::Rec709, false, 8));
+        assert_eq!(
+            from_client_config(4, 0, false),
+            sc(Colorspace::Rec709, false, 8)
+        );
         // Also: full range with an 8-bit BT.2020 SDR request.
-        assert_eq!(from_client_config(5, 0, false), sc(Colorspace::Rec709, true, 8));
+        assert_eq!(
+            from_client_config(5, 0, false),
+            sc(Colorspace::Rec709, true, 8)
+        );
     }
 
     #[test]
@@ -460,7 +488,10 @@ mod tests {
         assert_eq!(Colorspace::Rec601.label(), "SDR (Rec. 601)");
         assert_eq!(Colorspace::Rec709.label(), "SDR (Rec. 709)");
         assert_eq!(Colorspace::Bt2020Sdr.label(), "SDR (Rec. 2020)");
-        assert_eq!(Colorspace::Bt2020.label(), "HDR (Rec. 2020 + SMPTE 2084 PQ)");
+        assert_eq!(
+            Colorspace::Bt2020.label(),
+            "HDR (Rec. 2020 + SMPTE 2084 PQ)"
+        );
     }
 
     // ---- codec_colorspace ----------------------------------------------------
@@ -469,35 +500,111 @@ mod tests {
     fn codec_colorspace_all_colorspaces_and_ranges() {
         // Rec. 601: SMPTE170M for all three (lines 114-118)
         let c = codec_colorspace(&sc(Colorspace::Rec601, false, 8));
-        assert_eq!(c, CodecColorspace { primaries: 6, transfer: 6, matrix: 6, full_range: false });
+        assert_eq!(
+            c,
+            CodecColorspace {
+                primaries: 6,
+                transfer: 6,
+                matrix: 6,
+                full_range: false
+            }
+        );
         let c = codec_colorspace(&sc(Colorspace::Rec601, true, 8));
-        assert_eq!(c, CodecColorspace { primaries: 6, transfer: 6, matrix: 6, full_range: true });
+        assert_eq!(
+            c,
+            CodecColorspace {
+                primaries: 6,
+                transfer: 6,
+                matrix: 6,
+                full_range: true
+            }
+        );
 
         // Rec. 709: BT709 for all three (lines 124-126)
         let c = codec_colorspace(&sc(Colorspace::Rec709, false, 8));
-        assert_eq!(c, CodecColorspace { primaries: 1, transfer: 1, matrix: 1, full_range: false });
+        assert_eq!(
+            c,
+            CodecColorspace {
+                primaries: 1,
+                transfer: 1,
+                matrix: 1,
+                full_range: false
+            }
+        );
         let c = codec_colorspace(&sc(Colorspace::Rec709, true, 8));
-        assert_eq!(c, CodecColorspace { primaries: 1, transfer: 1, matrix: 1, full_range: true });
+        assert_eq!(
+            c,
+            CodecColorspace {
+                primaries: 1,
+                transfer: 1,
+                matrix: 1,
+                full_range: true
+            }
+        );
 
         // Rec. 2020 SDR: BT2020 primaries, BT2020_10 transfer, BT2020_NCL matrix (lines 132-135)
         let c = codec_colorspace(&sc(Colorspace::Bt2020Sdr, false, 10));
-        assert_eq!(c, CodecColorspace { primaries: 9, transfer: 14, matrix: 9, full_range: false });
+        assert_eq!(
+            c,
+            CodecColorspace {
+                primaries: 9,
+                transfer: 14,
+                matrix: 9,
+                full_range: false
+            }
+        );
         let c = codec_colorspace(&sc(Colorspace::Bt2020Sdr, true, 10));
-        assert_eq!(c, CodecColorspace { primaries: 9, transfer: 14, matrix: 9, full_range: true });
+        assert_eq!(
+            c,
+            CodecColorspace {
+                primaries: 9,
+                transfer: 14,
+                matrix: 9,
+                full_range: true
+            }
+        );
 
         // HDR: BT2020 primaries, SMPTE2084 transfer, BT2020_NCL matrix (lines 141-144)
         let c = codec_colorspace(&sc(Colorspace::Bt2020, false, 10));
-        assert_eq!(c, CodecColorspace { primaries: 9, transfer: 16, matrix: 9, full_range: false });
+        assert_eq!(
+            c,
+            CodecColorspace {
+                primaries: 9,
+                transfer: 16,
+                matrix: 9,
+                full_range: false
+            }
+        );
         let c = codec_colorspace(&sc(Colorspace::Bt2020, true, 10));
-        assert_eq!(c, CodecColorspace { primaries: 9, transfer: 16, matrix: 9, full_range: true });
+        assert_eq!(
+            c,
+            CodecColorspace {
+                primaries: 9,
+                transfer: 16,
+                matrix: 9,
+                full_range: true
+            }
+        );
     }
 
     #[test]
     fn software_format_mappings() {
-        assert_eq!(software_format(&sc(Colorspace::Rec601, false, 8)), SoftwareFormat::Smpte170m);
-        assert_eq!(software_format(&sc(Colorspace::Rec709, true, 8)), SoftwareFormat::Itu709);
-        assert_eq!(software_format(&sc(Colorspace::Bt2020Sdr, false, 10)), SoftwareFormat::Bt2020);
-        assert_eq!(software_format(&sc(Colorspace::Bt2020, true, 10)), SoftwareFormat::Bt2020);
+        assert_eq!(
+            software_format(&sc(Colorspace::Rec601, false, 8)),
+            SoftwareFormat::Smpte170m
+        );
+        assert_eq!(
+            software_format(&sc(Colorspace::Rec709, true, 8)),
+            SoftwareFormat::Itu709
+        );
+        assert_eq!(
+            software_format(&sc(Colorspace::Bt2020Sdr, false, 10)),
+            SoftwareFormat::Bt2020
+        );
+        assert_eq!(
+            software_format(&sc(Colorspace::Bt2020, true, 10)),
+            SoftwareFormat::Bt2020
+        );
     }
 
     // ---- color_vectors -------------------------------------------------------
@@ -514,8 +621,18 @@ mod tests {
         assert_vectors(
             &cv,
             [kr * 219.0, kg * 219.0, kb * 219.0, 16.5],
-            [-0.5 * kr / (1.0 - kb) * 224.0, -0.5 * kg / (1.0 - kb) * 224.0, 0.5 * 224.0, 128.5],
-            [0.5 * 224.0, -0.5 * kg / (1.0 - kr) * 224.0, -0.5 * kb / (1.0 - kr) * 224.0, 128.5],
+            [
+                -0.5 * kr / (1.0 - kb) * 224.0,
+                -0.5 * kg / (1.0 - kb) * 224.0,
+                0.5 * 224.0,
+                128.5,
+            ],
+            [
+                0.5 * 224.0,
+                -0.5 * kg / (1.0 - kr) * 224.0,
+                -0.5 * kb / (1.0 - kr) * 224.0,
+                128.5,
+            ],
         );
         assert_eq!(cv.range_y, [1.0, 0.0]);
         assert_eq!(cv.range_uv, [1.0, 0.0]);
@@ -535,8 +652,18 @@ mod tests {
         assert_vectors(
             &cv,
             [kr * ym, kg * ym, kb * ym, 16.0 / 255.0],
-            [-0.5 * kr / (1.0 - kb) * um, -0.5 * kg / (1.0 - kb) * um, 0.5 * um, 128.0 / 255.0],
-            [0.5 * um, -0.5 * kg / (1.0 - kr) * um, -0.5 * kb / (1.0 - kr) * um, 128.0 / 255.0],
+            [
+                -0.5 * kr / (1.0 - kb) * um,
+                -0.5 * kg / (1.0 - kb) * um,
+                0.5 * um,
+                128.0 / 255.0,
+            ],
+            [
+                0.5 * um,
+                -0.5 * kg / (1.0 - kr) * um,
+                -0.5 * kb / (1.0 - kr) * um,
+                128.0 / 255.0,
+            ],
         );
     }
 
@@ -551,8 +678,18 @@ mod tests {
         assert_vectors(
             &cv,
             [kr, kg, kb, 0.0],
-            [-0.5 * kr / (1.0 - kb), -0.5 * kg / (1.0 - kb), 0.5, 128.0 / 255.0],
-            [0.5, -0.5 * kg / (1.0 - kr), -0.5 * kb / (1.0 - kr), 128.0 / 255.0],
+            [
+                -0.5 * kr / (1.0 - kb),
+                -0.5 * kg / (1.0 - kb),
+                0.5,
+                128.0 / 255.0,
+            ],
+            [
+                0.5,
+                -0.5 * kg / (1.0 - kr),
+                -0.5 * kb / (1.0 - kr),
+                128.0 / 255.0,
+            ],
         );
     }
 
@@ -571,8 +708,18 @@ mod tests {
         assert_vectors(
             &cv,
             [kr * ym, kg * ym, kb * ym, 64.0 / 1023.0],
-            [-0.5 * kr / (1.0 - kb) * um, -0.5 * kg / (1.0 - kb) * um, 0.5 * um, 512.0 / 1023.0],
-            [0.5 * um, -0.5 * kg / (1.0 - kr) * um, -0.5 * kb / (1.0 - kr) * um, 512.0 / 1023.0],
+            [
+                -0.5 * kr / (1.0 - kb) * um,
+                -0.5 * kg / (1.0 - kb) * um,
+                0.5 * um,
+                512.0 / 1023.0,
+            ],
+            [
+                0.5 * um,
+                -0.5 * kg / (1.0 - kr) * um,
+                -0.5 * kb / (1.0 - kr) * um,
+                512.0 / 1023.0,
+            ],
         );
     }
 
@@ -607,9 +754,21 @@ mod tests {
 
         // Black (0,0,0): Y = 16/255, U = V = 128/255
         let black = [0.0, 0.0, 0.0];
-        assert_close(apply(&cv.color_vec_y, black) as f32, 16.0 / 255.0, "black Y");
-        assert_close(apply(&cv.color_vec_u, black) as f32, 128.0 / 255.0, "black U");
-        assert_close(apply(&cv.color_vec_v, black) as f32, 128.0 / 255.0, "black V");
+        assert_close(
+            apply(&cv.color_vec_y, black) as f32,
+            16.0 / 255.0,
+            "black Y",
+        );
+        assert_close(
+            apply(&cv.color_vec_u, black) as f32,
+            128.0 / 255.0,
+            "black U",
+        );
+        assert_close(
+            apply(&cv.color_vec_v, black) as f32,
+            128.0 / 255.0,
+            "black V",
+        );
 
         // Pure red (1,0,0): Y = (Kr*219 + 16)/255, U = (-0.5*Kr/(1-Kb)*224 + 128)/255,
         // V = (0.5*224 + 128)/255 = 240/255

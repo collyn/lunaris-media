@@ -102,32 +102,57 @@ const EGL_PLATFORM_DEVICE_EXT: EGLint = 0x313F;
 type EglGetErrorFn = unsafe extern "C" fn() -> EGLint;
 type EglBindAPIFn = unsafe extern "C" fn(api: EGLint) -> EGLBoolean;
 type EglGetDisplayFn = unsafe extern "C" fn(display_id: EGLDisplay) -> EGLDisplay;
-type EglGetPlatformDisplayEXTFn =
-    unsafe extern "C" fn(platform: EGLint, native_display: *mut std::ffi::c_void, attrib_list: *const EGLint) -> EGLDisplay;
+type EglGetPlatformDisplayEXTFn = unsafe extern "C" fn(
+    platform: EGLint,
+    native_display: *mut std::ffi::c_void,
+    attrib_list: *const EGLint,
+) -> EGLDisplay;
 type EglInitializeFn =
     unsafe extern "C" fn(dpy: EGLDisplay, major: *mut EGLint, minor: *mut EGLint) -> EGLBoolean;
-type EglChooseConfigFn =
-    unsafe extern "C" fn(dpy: EGLDisplay, attrib_list: *const EGLint, configs: *mut EGLConfig, config_size: EGLint, num_config: *mut EGLint) -> EGLBoolean;
-type EglCreateContextFn =
-    unsafe extern "C" fn(dpy: EGLDisplay, config: EGLConfig, share_context: EGLContext, attrib_list: *const EGLint) -> EGLContext;
-type EglMakeCurrentFn =
-    unsafe extern "C" fn(dpy: EGLDisplay, draw: EGLSurface, read: EGLSurface, ctx: EGLContext) -> EGLBoolean;
-type EglDestroyContextFn =
-    unsafe extern "C" fn(dpy: EGLDisplay, ctx: EGLContext) -> EGLBoolean;
-type EglTerminateFn =
-    unsafe extern "C" fn(dpy: EGLDisplay) -> EGLBoolean;
-type EglQueryStringFn =
-    unsafe extern "C" fn(dpy: EGLDisplay, name: EGLint) -> *const libc::c_char;
-type EglCreateImageFn =
-    unsafe extern "C" fn(dpy: EGLDisplay, ctx: EGLContext, target: EGLint, buffer: *mut std::ffi::c_void, attrib_list: *const EGLAttrib) -> EGLImage;
+type EglChooseConfigFn = unsafe extern "C" fn(
+    dpy: EGLDisplay,
+    attrib_list: *const EGLint,
+    configs: *mut EGLConfig,
+    config_size: EGLint,
+    num_config: *mut EGLint,
+) -> EGLBoolean;
+type EglCreateContextFn = unsafe extern "C" fn(
+    dpy: EGLDisplay,
+    config: EGLConfig,
+    share_context: EGLContext,
+    attrib_list: *const EGLint,
+) -> EGLContext;
+type EglMakeCurrentFn = unsafe extern "C" fn(
+    dpy: EGLDisplay,
+    draw: EGLSurface,
+    read: EGLSurface,
+    ctx: EGLContext,
+) -> EGLBoolean;
+type EglDestroyContextFn = unsafe extern "C" fn(dpy: EGLDisplay, ctx: EGLContext) -> EGLBoolean;
+type EglTerminateFn = unsafe extern "C" fn(dpy: EGLDisplay) -> EGLBoolean;
+type EglQueryStringFn = unsafe extern "C" fn(dpy: EGLDisplay, name: EGLint) -> *const libc::c_char;
+type EglCreateImageFn = unsafe extern "C" fn(
+    dpy: EGLDisplay,
+    ctx: EGLContext,
+    target: EGLint,
+    buffer: *mut std::ffi::c_void,
+    attrib_list: *const EGLAttrib,
+) -> EGLImage;
 /// eglCreateImageKHR uses EGLint (32-bit) attributes — the correct calling
 /// convention for EGL_KHR_image_base which most NVIDIA drivers implement.
-type EglCreateImageKHRFn =
-    unsafe extern "C" fn(dpy: EGLDisplay, ctx: EGLContext, target: EGLint, buffer: *mut std::ffi::c_void, attrib_list: *const EGLint) -> EGLImage;
-type EglDestroyImageFn =
-    unsafe extern "C" fn(dpy: EGLDisplay, image: EGLImage) -> EGLBoolean;
-type EglQueryDevicesEXTFn =
-    unsafe extern "C" fn(max_devices: EGLint, devices: *mut EGLDeviceEXT, num_devices: *mut EGLint) -> EGLBoolean;
+type EglCreateImageKHRFn = unsafe extern "C" fn(
+    dpy: EGLDisplay,
+    ctx: EGLContext,
+    target: EGLint,
+    buffer: *mut std::ffi::c_void,
+    attrib_list: *const EGLint,
+) -> EGLImage;
+type EglDestroyImageFn = unsafe extern "C" fn(dpy: EGLDisplay, image: EGLImage) -> EGLBoolean;
+type EglQueryDevicesEXTFn = unsafe extern "C" fn(
+    max_devices: EGLint,
+    devices: *mut EGLDeviceEXT,
+    num_devices: *mut EGLint,
+) -> EGLBoolean;
 type EglGetProcAddressFn =
     unsafe extern "C" fn(procname: *const libc::c_char) -> *mut std::ffi::c_void;
 
@@ -142,32 +167,55 @@ type GlTexParameteriFn = unsafe extern "C" fn(target: GLenum, pname: GLenum, par
 type GlGenFramebuffersFn = unsafe extern "C" fn(n: GLsizei, framebuffers: *mut GLuint);
 type GlDeleteFramebuffersFn = unsafe extern "C" fn(n: GLsizei, framebuffers: *const GLuint);
 type GlBindFramebufferFn = unsafe extern "C" fn(target: GLenum, framebuffer: GLuint);
-type GlFramebufferTexture2DFn =
-    unsafe extern "C" fn(target: GLenum, attachment: GLenum, textarget: GLenum, texture: GLuint, level: GLint);
+type GlFramebufferTexture2DFn = unsafe extern "C" fn(
+    target: GLenum,
+    attachment: GLenum,
+    textarget: GLenum,
+    texture: GLuint,
+    level: GLint,
+);
 type GlReadPixelsFn = unsafe extern "C" fn(
-    x: GLint, y: GLint, width: GLsizei, height: GLsizei,
-    format: GLenum, type_: GLenum, pixels: *mut std::ffi::c_void,
+    x: GLint,
+    y: GLint,
+    width: GLsizei,
+    height: GLsizei,
+    format: GLenum,
+    type_: GLenum,
+    pixels: *mut std::ffi::c_void,
 );
 type GlGetErrorFn = unsafe extern "C" fn() -> GLenum;
 type GlFinishFn = unsafe extern "C" fn();
-type GlEGLImageTargetTexture2DOESFn =
-    unsafe extern "C" fn(target: GLenum, image: EGLImage);
+type GlEGLImageTargetTexture2DOESFn = unsafe extern "C" fn(target: GLenum, image: EGLImage);
 type GlTexImage2DFn = unsafe extern "C" fn(
-    target: GLenum, level: GLint, internalformat: GLint,
-    width: GLsizei, height: GLsizei, border: GLint,
-    format: GLenum, type_: GLenum, pixels: *const std::ffi::c_void,
+    target: GLenum,
+    level: GLint,
+    internalformat: GLint,
+    width: GLsizei,
+    height: GLsizei,
+    border: GLint,
+    format: GLenum,
+    type_: GLenum,
+    pixels: *const std::ffi::c_void,
 );
 type GlBlitFramebufferFn = unsafe extern "C" fn(
-    srcX0: GLint, srcY0: GLint, srcX1: GLint, srcY1: GLint,
-    dstX0: GLint, dstY0: GLint, dstX1: GLint, dstY1: GLint,
-    mask: u32, filter: GLenum,
+    srcX0: GLint,
+    srcY0: GLint,
+    srcX1: GLint,
+    srcY1: GLint,
+    dstX0: GLint,
+    dstY0: GLint,
+    dstX1: GLint,
+    dstY1: GLint,
+    mask: u32,
+    filter: GLenum,
 );
 type GlEnableFn = unsafe extern "C" fn(cap: GLenum);
 type GlDisableFn = unsafe extern "C" fn(cap: GLenum);
 type GlViewportFn = unsafe extern "C" fn(x: GLint, y: GLint, width: GLsizei, height: GLsizei);
 type GlMatrixModeFn = unsafe extern "C" fn(mode: GLenum);
 type GlLoadIdentityFn = unsafe extern "C" fn();
-type GlOrthoFn = unsafe extern "C" fn(left: f64, right: f64, bottom: f64, top: f64, near_val: f64, far_val: f64);
+type GlOrthoFn =
+    unsafe extern "C" fn(left: f64, right: f64, bottom: f64, top: f64, near_val: f64, far_val: f64);
 type GlBeginFn = unsafe extern "C" fn(mode: GLenum);
 type GlEndFn = unsafe extern "C" fn();
 type GlTexCoord2fFn = unsafe extern "C" fn(s: f32, t: f32);
@@ -265,9 +313,7 @@ macro_rules! load_sym {
         #[allow(unused_unsafe)] // some call sites are already inside `unsafe`
         unsafe {
             $lib.get::<*const u8>($name.as_bytes())
-                .map_err(|e| MediaError::CaptureError(format!(
-                    "Failed to load {}: {}", $name, e
-                )))?
+                .map_err(|e| MediaError::CaptureError(format!("Failed to load {}: {}", $name, e)))?
                 .into_raw()
                 .cast::<std::ffi::c_void>()
         }
@@ -291,32 +337,55 @@ impl EglImporter {
         log::info!("EGL library vendor preference: {}", vendor);
 
         // --- Load EGL function pointers ---
-        let eglGetError: EglGetErrorFn = unsafe { std::mem::transmute(load_sym!(egllib, "eglGetError")) };
-        let eglBindAPI: EglBindAPIFn = unsafe { std::mem::transmute(load_sym!(egllib, "eglBindAPI")) };
-        let eglGetDisplay: EglGetDisplayFn = unsafe { std::mem::transmute(load_sym!(egllib, "eglGetDisplay")) };
-        let eglQueryString: EglQueryStringFn = unsafe { std::mem::transmute(load_sym!(egllib, "eglQueryString")) };
-        let eglInitialize: EglInitializeFn = unsafe { std::mem::transmute(load_sym!(egllib, "eglInitialize")) };
-        let eglChooseConfig: EglChooseConfigFn = unsafe { std::mem::transmute(load_sym!(egllib, "eglChooseConfig")) };
-        let eglCreateContext: EglCreateContextFn = unsafe { std::mem::transmute(load_sym!(egllib, "eglCreateContext")) };
-        let eglMakeCurrent: EglMakeCurrentFn = unsafe { std::mem::transmute(load_sym!(egllib, "eglMakeCurrent")) };
-        let eglDestroyContext: EglDestroyContextFn = unsafe { std::mem::transmute(load_sym!(egllib, "eglDestroyContext")) };
-        let eglTerminate: EglTerminateFn = unsafe { std::mem::transmute(load_sym!(egllib, "eglTerminate")) };
-        let eglCreateImage: EglCreateImageFn = unsafe { std::mem::transmute(load_sym!(egllib, "eglCreateImage")) };
-        let eglDestroyImage: EglDestroyImageFn = unsafe { std::mem::transmute(load_sym!(egllib, "eglDestroyImage")) };
+        let eglGetError: EglGetErrorFn =
+            unsafe { std::mem::transmute(load_sym!(egllib, "eglGetError")) };
+        let eglBindAPI: EglBindAPIFn =
+            unsafe { std::mem::transmute(load_sym!(egllib, "eglBindAPI")) };
+        let eglGetDisplay: EglGetDisplayFn =
+            unsafe { std::mem::transmute(load_sym!(egllib, "eglGetDisplay")) };
+        let eglQueryString: EglQueryStringFn =
+            unsafe { std::mem::transmute(load_sym!(egllib, "eglQueryString")) };
+        let eglInitialize: EglInitializeFn =
+            unsafe { std::mem::transmute(load_sym!(egllib, "eglInitialize")) };
+        let eglChooseConfig: EglChooseConfigFn =
+            unsafe { std::mem::transmute(load_sym!(egllib, "eglChooseConfig")) };
+        let eglCreateContext: EglCreateContextFn =
+            unsafe { std::mem::transmute(load_sym!(egllib, "eglCreateContext")) };
+        let eglMakeCurrent: EglMakeCurrentFn =
+            unsafe { std::mem::transmute(load_sym!(egllib, "eglMakeCurrent")) };
+        let eglDestroyContext: EglDestroyContextFn =
+            unsafe { std::mem::transmute(load_sym!(egllib, "eglDestroyContext")) };
+        let eglTerminate: EglTerminateFn =
+            unsafe { std::mem::transmute(load_sym!(egllib, "eglTerminate")) };
+        let eglCreateImage: EglCreateImageFn =
+            unsafe { std::mem::transmute(load_sym!(egllib, "eglCreateImage")) };
+        let eglDestroyImage: EglDestroyImageFn =
+            unsafe { std::mem::transmute(load_sym!(egllib, "eglDestroyImage")) };
         // eglCreateImageKHR will be loaded via eglGetProcAddress after context init (deferred)
-        let eglGetProcAddress: EglGetProcAddressFn = unsafe { std::mem::transmute(load_sym!(egllib, "eglGetProcAddress")) };
+        let eglGetProcAddress: EglGetProcAddressFn =
+            unsafe { std::mem::transmute(load_sym!(egllib, "eglGetProcAddress")) };
 
         // --- Load GL function pointers (desktop OpenGL, from libGL) ---
-        let glGenTextures: GlGenTexturesFn = unsafe { std::mem::transmute(load_sym!(gleslib, "glGenTextures")) };
-        let glDeleteTextures: GlDeleteTexturesFn = unsafe { std::mem::transmute(load_sym!(gleslib, "glDeleteTextures")) };
-        let glBindTexture: GlBindTextureFn = unsafe { std::mem::transmute(load_sym!(gleslib, "glBindTexture")) };
-        let glTexParameteri: GlTexParameteriFn = unsafe { std::mem::transmute(load_sym!(gleslib, "glTexParameteri")) };
-        let glGenFramebuffers: GlGenFramebuffersFn = unsafe { std::mem::transmute(load_sym!(gleslib, "glGenFramebuffers")) };
-        let glDeleteFramebuffers: GlDeleteFramebuffersFn = unsafe { std::mem::transmute(load_sym!(gleslib, "glDeleteFramebuffers")) };
-        let glBindFramebuffer: GlBindFramebufferFn = unsafe { std::mem::transmute(load_sym!(gleslib, "glBindFramebuffer")) };
-        let glFramebufferTexture2D: GlFramebufferTexture2DFn = unsafe { std::mem::transmute(load_sym!(gleslib, "glFramebufferTexture2D")) };
-        let glReadPixels: GlReadPixelsFn = unsafe { std::mem::transmute(load_sym!(gleslib, "glReadPixels")) };
-        let glGetError: GlGetErrorFn = unsafe { std::mem::transmute(load_sym!(gleslib, "glGetError")) };
+        let glGenTextures: GlGenTexturesFn =
+            unsafe { std::mem::transmute(load_sym!(gleslib, "glGenTextures")) };
+        let glDeleteTextures: GlDeleteTexturesFn =
+            unsafe { std::mem::transmute(load_sym!(gleslib, "glDeleteTextures")) };
+        let glBindTexture: GlBindTextureFn =
+            unsafe { std::mem::transmute(load_sym!(gleslib, "glBindTexture")) };
+        let glTexParameteri: GlTexParameteriFn =
+            unsafe { std::mem::transmute(load_sym!(gleslib, "glTexParameteri")) };
+        let glGenFramebuffers: GlGenFramebuffersFn =
+            unsafe { std::mem::transmute(load_sym!(gleslib, "glGenFramebuffers")) };
+        let glDeleteFramebuffers: GlDeleteFramebuffersFn =
+            unsafe { std::mem::transmute(load_sym!(gleslib, "glDeleteFramebuffers")) };
+        let glBindFramebuffer: GlBindFramebufferFn =
+            unsafe { std::mem::transmute(load_sym!(gleslib, "glBindFramebuffer")) };
+        let glFramebufferTexture2D: GlFramebufferTexture2DFn =
+            unsafe { std::mem::transmute(load_sym!(gleslib, "glFramebufferTexture2D")) };
+        let glReadPixels: GlReadPixelsFn =
+            unsafe { std::mem::transmute(load_sym!(gleslib, "glReadPixels")) };
+        let glGetError: GlGetErrorFn =
+            unsafe { std::mem::transmute(load_sym!(gleslib, "glGetError")) };
         let glFinish: GlFinishFn = unsafe { std::mem::transmute(load_sym!(gleslib, "glFinish")) };
 
         // glEGLImageTargetTexture2DOES is an extension that must be loaded
@@ -342,7 +411,8 @@ impl EglImporter {
         if ok == EGL_FALSE {
             let err = unsafe { eglGetError() };
             return Err(MediaError::CaptureError(format!(
-                "eglInitialize failed: 0x{:04X}", err
+                "eglInitialize failed: 0x{:04X}",
+                err
             )));
         }
         log::info!(
@@ -352,7 +422,9 @@ impl EglImporter {
                 if s.is_null() {
                     "(null)"
                 } else {
-                    std::ffi::CStr::from_ptr(s).to_str().unwrap_or("(invalid utf8)")
+                    std::ffi::CStr::from_ptr(s)
+                        .to_str()
+                        .unwrap_or("(invalid utf8)")
                 }
             },
             major,
@@ -368,39 +440,63 @@ impl EglImporter {
         if ok == EGL_FALSE {
             let err = unsafe { eglGetError() };
             return Err(MediaError::CaptureError(format!(
-                "eglBindAPI(EGL_OPENGL_API) failed: 0x{:04X}", err
+                "eglBindAPI(EGL_OPENGL_API) failed: 0x{:04X}",
+                err
             )));
         }
 
         // --- Choose config (full OpenGL, not GLES) ---
         let config_attribs: [EGLint; 13] = [
-            EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
-            EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
-            EGL_RED_SIZE, 8,
-            EGL_GREEN_SIZE, 8,
-            EGL_BLUE_SIZE, 8,
-            EGL_ALPHA_SIZE, 8,
+            EGL_SURFACE_TYPE,
+            EGL_PBUFFER_BIT,
+            EGL_RENDERABLE_TYPE,
+            EGL_OPENGL_BIT,
+            EGL_RED_SIZE,
+            8,
+            EGL_GREEN_SIZE,
+            8,
+            EGL_BLUE_SIZE,
+            8,
+            EGL_ALPHA_SIZE,
+            8,
             EGL_NONE,
         ];
         let mut config: EGLConfig = std::ptr::null_mut();
         let mut num_configs: EGLint = 0;
         let mut ok = unsafe {
-            eglChooseConfig(display, config_attribs.as_ptr(), &mut config, 1, &mut num_configs)
+            eglChooseConfig(
+                display,
+                config_attribs.as_ptr(),
+                &mut config,
+                1,
+                &mut num_configs,
+            )
         };
         if ok == EGL_FALSE || num_configs == 0 {
             // GBM displays (Mesa) expose no PBuffer configs; the context is
             // then bound surfaceless (EGL_KHR_surfaceless_context) below.
             let surfaceless_attribs: [EGLint; 11] = [
-                EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
-                EGL_RED_SIZE, 8,
-                EGL_GREEN_SIZE, 8,
-                EGL_BLUE_SIZE, 8,
-                EGL_ALPHA_SIZE, 0,
+                EGL_RENDERABLE_TYPE,
+                EGL_OPENGL_BIT,
+                EGL_RED_SIZE,
+                8,
+                EGL_GREEN_SIZE,
+                8,
+                EGL_BLUE_SIZE,
+                8,
+                EGL_ALPHA_SIZE,
+                0,
                 EGL_NONE,
             ];
             num_configs = 0;
             ok = unsafe {
-                eglChooseConfig(display, surfaceless_attribs.as_ptr(), &mut config, 1, &mut num_configs)
+                eglChooseConfig(
+                    display,
+                    surfaceless_attribs.as_ptr(),
+                    &mut config,
+                    1,
+                    &mut num_configs,
+                )
             };
             if ok != EGL_FALSE && num_configs > 0 {
                 log::info!("EGL: no PBuffer config on this display, using a surfaceless context");
@@ -409,7 +505,8 @@ impl EglImporter {
         if ok == EGL_FALSE || num_configs == 0 {
             let err = unsafe { eglGetError() };
             return Err(MediaError::CaptureError(format!(
-                "eglChooseConfig failed: 0x{:04X} (num_configs={})", err, num_configs
+                "eglChooseConfig failed: 0x{:04X} (num_configs={})",
+                err, num_configs
             )));
         }
 
@@ -417,15 +514,14 @@ impl EglImporter {
         // Sunshine uses EGL_CONTEXT_CLIENT_VERSION=3 without a profile mask,
         // which defaults to the compatibility profile. Core profile strips
         // GL_OES_EGL_image which is needed for glEGLImageTargetTexture2DOES.
-        let ctx_attribs: [EGLint; 3] = [
-            EGL_CONTEXT_MAJOR_VERSION, 3,
-            EGL_NONE,
-        ];
-        let context = unsafe { eglCreateContext(display, config, EGL_NO_CONTEXT, ctx_attribs.as_ptr()) };
+        let ctx_attribs: [EGLint; 3] = [EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE];
+        let context =
+            unsafe { eglCreateContext(display, config, EGL_NO_CONTEXT, ctx_attribs.as_ptr()) };
         if context.is_null() {
             let err = unsafe { eglGetError() };
             return Err(MediaError::CaptureError(format!(
-                "eglCreateContext failed: 0x{:04X}", err
+                "eglCreateContext failed: 0x{:04X}",
+                err
             )));
         }
 
@@ -433,17 +529,17 @@ impl EglImporter {
         // Desktop OpenGL may not support surfaceless contexts
         // (EGL_KHR_surfaceless_context) as well as GLES. Create a
         // 1x1 PBuffer to ensure proper context binding.
-        type EglCreatePbufferSurfaceFn =
-            unsafe extern "C" fn(dpy: EGLDisplay, config: EGLConfig, attrib_list: *const EGLint) -> EGLSurface;
+        type EglCreatePbufferSurfaceFn = unsafe extern "C" fn(
+            dpy: EGLDisplay,
+            config: EGLConfig,
+            attrib_list: *const EGLint,
+        ) -> EGLSurface;
         let eglCreatePbufferSurface: EglCreatePbufferSurfaceFn =
             unsafe { std::mem::transmute(load_sym!(egllib, "eglCreatePbufferSurface")) };
 
-        let pbuf_attribs: [EGLint; 5] = [
-            EGL_WIDTH, 1,
-            EGL_HEIGHT, 1,
-            EGL_NONE,
-        ];
-        let pbuf_surface = unsafe { eglCreatePbufferSurface(display, config, pbuf_attribs.as_ptr()) };
+        let pbuf_attribs: [EGLint; 5] = [EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE];
+        let pbuf_surface =
+            unsafe { eglCreatePbufferSurface(display, config, pbuf_attribs.as_ptr()) };
         let (read_surf, draw_surf) = if pbuf_surface.is_null() {
             log::warn!("eglCreatePbufferSurface failed, falling back to surfaceless");
             (EGL_NO_SURFACE, EGL_NO_SURFACE)
@@ -456,9 +552,12 @@ impl EglImporter {
         let ok = unsafe { eglMakeCurrent(display, draw_surf, read_surf, context) };
         if ok == EGL_FALSE {
             let err = unsafe { eglGetError() };
-            unsafe { eglDestroyContext(display, context); }
+            unsafe {
+                eglDestroyContext(display, context);
+            }
             return Err(MediaError::CaptureError(format!(
-                "eglMakeCurrent failed: 0x{:04X}", err
+                "eglMakeCurrent failed: 0x{:04X}",
+                err
             )));
         }
 
@@ -506,16 +605,23 @@ impl EglImporter {
         // Query supported DMA-BUF formats for diagnostic
         unsafe {
             type QueryDmaBufFormatsFn = unsafe extern "C" fn(
-                dpy: EGLDisplay, max_formats: EGLint, formats: *mut EGLint, num_formats: *mut EGLint
+                dpy: EGLDisplay,
+                max_formats: EGLint,
+                formats: *mut EGLint,
+                num_formats: *mut EGLint,
             ) -> EGLBoolean;
             let name = b"eglQueryDmaBufFormatsEXT\0".as_ptr() as *const libc::c_char;
             let ptr = eglGetProcAddress(name);
             if !ptr.is_null() {
                 let query_fn: QueryDmaBufFormatsFn = std::mem::transmute(ptr);
                 let mut num_formats: EGLint = 0;
-                if query_fn(display, 0, std::ptr::null_mut(), &mut num_formats) == EGL_TRUE && num_formats > 0 {
+                if query_fn(display, 0, std::ptr::null_mut(), &mut num_formats) == EGL_TRUE
+                    && num_formats > 0
+                {
                     let mut formats = vec![0i32; num_formats as usize];
-                    if query_fn(display, num_formats, formats.as_mut_ptr(), &mut num_formats) == EGL_TRUE {
+                    if query_fn(display, num_formats, formats.as_mut_ptr(), &mut num_formats)
+                        == EGL_TRUE
+                    {
                         // Log formats of interest
                         let xrgb = formats.contains(&(0x34325258u32 as i32));
                         let argb = formats.contains(&(0x34325241u32 as i32));
@@ -523,24 +629,33 @@ impl EglImporter {
                         let abgr = formats.contains(&(0x34324241u32 as i32));
                         log::info!(
                             "EGL DMA-BUF formats: {} total, XRGB={}, ARGB={}, XBGR={}, ABGR={}",
-                            num_formats, xrgb, argb, xbgr, abgr
+                            num_formats,
+                            xrgb,
+                            argb,
+                            xbgr,
+                            abgr
                         );
                     }
                 } else {
-                    log::info!("eglQueryDmaBufFormatsEXT: {} formats (or query failed)", num_formats);
+                    log::info!(
+                        "eglQueryDmaBufFormatsEXT: {} formats (or query failed)",
+                        num_formats
+                    );
                 }
             } else {
                 log::info!("eglQueryDmaBufFormatsEXT not available");
             }
         }
 
-        let glTexImage2D: GlTexImage2DFn = unsafe { std::mem::transmute(load_sym!(gleslib, "glTexImage2D")) };
+        let glTexImage2D: GlTexImage2DFn =
+            unsafe { std::mem::transmute(load_sym!(gleslib, "glTexImage2D")) };
         let glBlitFramebuffer: Option<GlBlitFramebufferFn> = unsafe {
             let ptr = (eglGetProcAddress)(b"glBlitFramebuffer\0".as_ptr() as *const libc::c_char);
             if !ptr.is_null() {
                 Some(std::mem::transmute(ptr))
             } else {
-                gleslib.get::<*const u8>(b"glBlitFramebuffer\0")
+                gleslib
+                    .get::<*const u8>(b"glBlitFramebuffer\0")
                     .ok()
                     .map(|sym| std::mem::transmute(sym.into_raw().cast::<std::ffi::c_void>()))
             }
@@ -555,23 +670,32 @@ impl EglImporter {
             let gl_get_string: GlGetStringFn = *fn_ptr;
             let renderer = unsafe {
                 let s = gl_get_string(GL_RENDERER);
-                if s.is_null() { "(null)" } else {
+                if s.is_null() {
+                    "(null)"
+                } else {
                     std::ffi::CStr::from_ptr(s).to_str().unwrap_or("(invalid)")
                 }
             };
             let extensions = unsafe {
                 let s = gl_get_string(GL_EXTENSIONS);
-                if s.is_null() { "(null)" } else {
+                if s.is_null() {
+                    "(null)"
+                } else {
                     std::ffi::CStr::from_ptr(s).to_str().unwrap_or("(invalid)")
                 }
             };
-            log::info!("GL Renderer: {}, extensions count: {}", renderer, extensions.split_whitespace().count());
+            log::info!(
+                "GL Renderer: {}, extensions count: {}",
+                renderer,
+                extensions.split_whitespace().count()
+            );
         }
 
         macro_rules! load_gl_opt {
             ($name:literal) => {
                 unsafe {
-                    gleslib.get::<*const u8>($name.as_bytes())
+                    gleslib
+                        .get::<*const u8>($name.as_bytes())
                         .ok()
                         .map(|sym| std::mem::transmute(sym.into_raw().cast::<std::ffi::c_void>()))
                 }
@@ -656,7 +780,8 @@ impl EglImporter {
     /// headless setups where GLVND is not installed.
     ///
     /// Returns `(egllib, gllib, vendor_name)`.
-    fn load_egl_libs() -> Result<(libloading::Library, libloading::Library, &'static str), MediaError> {
+    fn load_egl_libs(
+    ) -> Result<(libloading::Library, libloading::Library, &'static str), MediaError> {
         // 1. GLVND dispatch — the standard path on modern Linux desktops.
         //    libEGL.so.1 exports all standard EGL symbols and dispatches to
         //    the correct vendor driver (NVIDIA, Mesa, etc.) automatically.
@@ -664,9 +789,7 @@ impl EglImporter {
         if let Ok(egl) = unsafe { libloading::Library::new("libEGL.so.1") } {
             if let Ok(gl) = unsafe { libloading::Library::new("libGL.so.1") } {
                 // Verify that the critical symbol is actually exported
-                let has_egl_get_error = unsafe {
-                    egl.get::<*const u8>(b"eglGetError").is_ok()
-                };
+                let has_egl_get_error = unsafe { egl.get::<*const u8>(b"eglGetError").is_ok() };
                 if has_egl_get_error {
                     return Ok((egl, gl, "GLVND"));
                 }
@@ -716,8 +839,11 @@ impl EglImporter {
             // Try GBM platform with render node
             const EGL_PLATFORM_GBM_KHR: EGLint = 0x31D7;
             if let Ok(gbmlib) = unsafe { libloading::Library::new("libgbm.so.1") } {
-                type GbmCreateDeviceFn = unsafe extern "C" fn(fd: libc::c_int) -> *mut std::ffi::c_void;
-                if let Ok(gbm_create_device) = unsafe { gbmlib.get::<GbmCreateDeviceFn>(b"gbm_create_device") } {
+                type GbmCreateDeviceFn =
+                    unsafe extern "C" fn(fd: libc::c_int) -> *mut std::ffi::c_void;
+                if let Ok(gbm_create_device) =
+                    unsafe { gbmlib.get::<GbmCreateDeviceFn>(b"gbm_create_device") }
+                {
                     let gbm_create_device = *gbm_create_device;
                     // The display GPU first (the compositor's buffers live
                     // there), then the remaining render nodes.
@@ -725,20 +851,27 @@ impl EglImporter {
                     if let Some(node) = super::dmabuf_caps::display_render_node() {
                         render_nodes.push(node);
                     }
-                    for n in ["/dev/dri/renderD128", "/dev/dri/renderD129", "/dev/dri/renderD130"] {
+                    for n in [
+                        "/dev/dri/renderD128",
+                        "/dev/dri/renderD129",
+                        "/dev/dri/renderD130",
+                    ] {
                         if !render_nodes.iter().any(|r| r == n) {
                             render_nodes.push(n.to_string());
                         }
                     }
                     for render_node in &render_nodes {
                         let c_path = std::ffi::CString::new(render_node.as_str()).unwrap();
-                        let drm_fd = unsafe { libc::open(c_path.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
+                        let drm_fd =
+                            unsafe { libc::open(c_path.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
                         if drm_fd < 0 {
                             continue;
                         }
                         let gbm_dev = unsafe { gbm_create_device(drm_fd) };
                         if gbm_dev.is_null() {
-                            unsafe { libc::close(drm_fd); }
+                            unsafe {
+                                libc::close(drm_fd);
+                            }
                             continue;
                         }
                         let attrs: [EGLint; 1] = [EGL_NONE];
@@ -752,7 +885,9 @@ impl EglImporter {
                         // GBM display failed — clean up and try next node
                         // Note: we don't have gbm_device_destroy loaded but that's ok
                         // since we're about to try the next approach
-                        unsafe { libc::close(drm_fd); }
+                        unsafe {
+                            libc::close(drm_fd);
+                        }
                     }
                 }
                 log::info!("GBM platform: could not create display on any render node");
@@ -764,13 +899,13 @@ impl EglImporter {
         // Method 1: EGL_EXT_platform_device — query EGL devices and use the first GPU.
         // These are EGL extension functions that must be loaded via
         // eglGetProcAddress, not dlsym — GLVND doesn't export them directly.
-        let query_devices_ptr = unsafe {
-            eglGetProcAddress(b"eglQueryDevicesEXT\0".as_ptr() as *const libc::c_char)
-        };
+        let query_devices_ptr =
+            unsafe { eglGetProcAddress(b"eglQueryDevicesEXT\0".as_ptr() as *const libc::c_char) };
         if !get_platform_display_ptr.is_null() && !query_devices_ptr.is_null() {
             let eglGetPlatformDisplayEXT: EglGetPlatformDisplayEXTFn =
                 unsafe { std::mem::transmute(get_platform_display_ptr) };
-            let eglQueryDevicesEXT: EglQueryDevicesEXTFn = unsafe { std::mem::transmute(query_devices_ptr) };
+            let eglQueryDevicesEXT: EglQueryDevicesEXTFn =
+                unsafe { std::mem::transmute(query_devices_ptr) };
             let mut devices: [EGLDeviceEXT; 4] = [std::ptr::null_mut(); 4];
             let mut num_devices: EGLint = 0;
             let ok = unsafe { eglQueryDevicesEXT(4, devices.as_mut_ptr(), &mut num_devices) };
@@ -778,7 +913,11 @@ impl EglImporter {
                 log::info!("EGL_EXT_platform_device: found {} device(s)", num_devices);
                 let attrs: [EGLint; 1] = [EGL_NONE];
                 let display = unsafe {
-                    eglGetPlatformDisplayEXT(EGL_PLATFORM_DEVICE_EXT, devices[0] as *mut std::ffi::c_void, attrs.as_ptr())
+                    eglGetPlatformDisplayEXT(
+                        EGL_PLATFORM_DEVICE_EXT,
+                        devices[0] as *mut std::ffi::c_void,
+                        attrs.as_ptr(),
+                    )
                 };
                 if !display.is_null() {
                     log::info!("EGL display created via EGL_EXT_platform_device (device 0)");
@@ -786,7 +925,11 @@ impl EglImporter {
                 }
                 log::warn!("eglGetPlatformDisplayEXT returned null for device 0, falling back");
             } else {
-                log::info!("eglQueryDevicesEXT returned {} devices (ok={}), falling back", num_devices, ok);
+                log::info!(
+                    "eglQueryDevicesEXT returned {} devices (ok={}), falling back",
+                    num_devices,
+                    ok
+                );
             }
         }
 
@@ -799,7 +942,8 @@ impl EglImporter {
 
         let err = unsafe { eglGetError() };
         Err(MediaError::CaptureError(format!(
-            "Failed to create EGL display: 0x{:04X}", err
+            "Failed to create EGL display: 0x{:04X}",
+            err
         )))
     }
 
@@ -850,10 +994,12 @@ impl EglImporter {
         if ok == EGL_FALSE {
             let err = unsafe { (self.eglGetError)() };
             return Err(MediaError::CaptureError(format!(
-                "eglMakeCurrent failed in import_dmabuf: 0x{:04X}", err
+                "eglMakeCurrent failed in import_dmabuf: 0x{:04X}",
+                err
             )));
         }
-        let result = self.import_dmabuf_current(fd, width, height, stride, fourcc, offset, modifier);
+        let result =
+            self.import_dmabuf_current(fd, width, height, stride, fourcc, offset, modifier);
         unsafe {
             (self.eglMakeCurrent)(self.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         }
@@ -872,7 +1018,6 @@ impl EglImporter {
         offset: u32,
         modifier: u64,
     ) -> Result<Vec<u8>, MediaError> {
-
         // --- 1. Create EGLImage from DMA-BUF ---
         // Prefer eglCreateImageKHR (EGLint attrs) over eglCreateImage (EGLAttrib attrs).
         // On NVIDIA GLVND, the KHR extension is natively implemented by the driver,
@@ -899,7 +1044,8 @@ impl EglImporter {
                 let modifiers = self.query_supported_modifiers(fourcc);
                 log::info!(
                     "Probing {} supported modifiers for fourcc 0x{:08X}",
-                    modifiers.len(), fourcc
+                    modifiers.len(),
+                    fourcc
                 );
 
                 let mut best_image: Option<EGLImage> = None;
@@ -907,7 +1053,8 @@ impl EglImporter {
                 let mut best_score: u64 = u64::MAX;
 
                 for &m in &modifiers {
-                    match self.create_egl_image(fd, width, height, stride, fourcc, offset, m, true) {
+                    match self.create_egl_image(fd, width, height, stride, fourcc, offset, m, true)
+                    {
                         Ok(img) => {
                             let score = self.image_quality_score(img, width, height);
                             log::info!("Modifier 0x{:016X}: quality_score={}", m, score);
@@ -917,7 +1064,9 @@ impl EglImporter {
                                 best_modifier = Some(m);
                                 break;
                             } else {
-                                unsafe { (self.eglDestroyImage)(self.display, img); }
+                                unsafe {
+                                    (self.eglDestroyImage)(self.display, img);
+                                }
                             }
                         }
                         Err(_) => {}
@@ -926,7 +1075,9 @@ impl EglImporter {
 
                 // If no supported modifier worked, try without modifier (Mesa/Intel/AMD)
                 if best_image.is_none() {
-                    if let Ok(img) = self.create_egl_image(fd, width, height, stride, fourcc, offset, 0, false) {
+                    if let Ok(img) =
+                        self.create_egl_image(fd, width, height, stride, fourcc, offset, 0, false)
+                    {
                         let score = self.image_quality_score(img, width, height);
                         log::debug!("No modifier: quality_score={}", score);
                         if score != u64::MAX {
@@ -934,7 +1085,9 @@ impl EglImporter {
                             best_image = Some(img);
                             best_modifier = None;
                         } else {
-                            unsafe { (self.eglDestroyImage)(self.display, img); }
+                            unsafe {
+                                (self.eglDestroyImage)(self.display, img);
+                            }
                         }
                     }
                 }
@@ -948,7 +1101,8 @@ impl EglImporter {
 
                 best_image.ok_or_else(|| {
                     MediaError::CaptureError(format!(
-                        "DMA-BUF import failed: no working modifier found for fourcc 0x{:08X}", fourcc
+                        "DMA-BUF import failed: no working modifier found for fourcc 0x{:08X}",
+                        fourcc
                     ))
                 })?
             }
@@ -986,21 +1140,39 @@ impl EglImporter {
 
                 (self.glGenFramebuffers)(1, &mut self.src_fbo);
                 (self.glBindFramebuffer)(GL_READ_FRAMEBUFFER, self.src_fbo);
-                (self.glFramebufferTexture2D)(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, self.src_tex, 0);
+                (self.glFramebufferTexture2D)(
+                    GL_READ_FRAMEBUFFER,
+                    GL_COLOR_ATTACHMENT0,
+                    GL_TEXTURE_2D,
+                    self.src_tex,
+                    0,
+                );
 
                 (self.glGenTextures)(1, &mut self.dst_tex);
                 (self.glBindTexture)(GL_TEXTURE_2D, self.dst_tex);
                 (self.glTexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                 (self.glTexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
                 (self.glTexImage2D)(
-                    GL_TEXTURE_2D, 0, GL_RGBA as GLint,
-                    width as GLsizei, height as GLsizei, 0,
-                    GL_RGBA, GL_UNSIGNED_BYTE, std::ptr::null(),
+                    GL_TEXTURE_2D,
+                    0,
+                    GL_RGBA as GLint,
+                    width as GLsizei,
+                    height as GLsizei,
+                    0,
+                    GL_RGBA,
+                    GL_UNSIGNED_BYTE,
+                    std::ptr::null(),
                 );
 
                 (self.glGenFramebuffers)(1, &mut self.dst_fbo);
                 (self.glBindFramebuffer)(GL_FRAMEBUFFER, self.dst_fbo);
-                (self.glFramebufferTexture2D)(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, self.dst_tex, 0);
+                (self.glFramebufferTexture2D)(
+                    GL_FRAMEBUFFER,
+                    GL_COLOR_ATTACHMENT0,
+                    GL_TEXTURE_2D,
+                    self.dst_tex,
+                    0,
+                );
 
                 self.cached_width = width;
                 self.cached_height = height;
@@ -1021,9 +1193,12 @@ impl EglImporter {
         } else {
             unsafe {
                 (self.glReadPixels)(
-                    0, 0,
-                    width as GLsizei, height as GLsizei,
-                    GL_RGBA, GL_UNSIGNED_BYTE,
+                    0,
+                    0,
+                    width as GLsizei,
+                    height as GLsizei,
+                    GL_RGBA,
+                    GL_UNSIGNED_BYTE,
                     data.as_mut_ptr() as *mut std::ffi::c_void,
                 );
 
@@ -1040,7 +1215,8 @@ impl EglImporter {
             let gl_err = unsafe { (self.glGetError)() };
             if gl_err != GL_NO_ERROR {
                 Err(MediaError::CaptureError(format!(
-                    "glReadPixels failed: GL error 0x{:04X}", gl_err
+                    "glReadPixels failed: GL error 0x{:04X}",
+                    gl_err
                 )))
             } else {
                 // Log first frame info
@@ -1077,14 +1253,19 @@ impl EglImporter {
     /// the GPU finished, so the source may be recycled and the target read.
     ///
     /// Like [`import_dmabuf`](Self::import_dmabuf), callable from any thread.
-    pub fn copy_dmabuf(&mut self, src: &DmabufPlanes, dst: &DmabufPlanes) -> Result<(), MediaError> {
+    pub fn copy_dmabuf(
+        &mut self,
+        src: &DmabufPlanes,
+        dst: &DmabufPlanes,
+    ) -> Result<(), MediaError> {
         let ok = unsafe {
             (self.eglMakeCurrent)(self.display, self.surface, self.surface, self.context)
         };
         if ok == EGL_FALSE {
             let err = unsafe { (self.eglGetError)() };
             return Err(MediaError::CaptureError(format!(
-                "eglMakeCurrent failed in copy_dmabuf: 0x{:04X}", err
+                "eglMakeCurrent failed in copy_dmabuf: 0x{:04X}",
+                err
             )));
         }
         let result = self.copy_dmabuf_current(src, dst);
@@ -1097,16 +1278,23 @@ impl EglImporter {
     fn image_of(&mut self, b: &DmabufPlanes) -> Result<EGLImage, MediaError> {
         const DRM_FORMAT_MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
         if b.modifier == DRM_FORMAT_MOD_INVALID {
-            return Err(MediaError::CaptureError("copy_dmabuf: buffer without a modifier".into()));
+            return Err(MediaError::CaptureError(
+                "copy_dmabuf: buffer without a modifier".into(),
+            ));
         }
         self.aux_planes = b.aux_planes;
-        let image =
-            self.create_egl_image(b.fd, b.width, b.height, b.pitch, b.fourcc, b.offset, b.modifier, true);
+        let image = self.create_egl_image(
+            b.fd, b.width, b.height, b.pitch, b.fourcc, b.offset, b.modifier, true,
+        );
         self.aux_planes = crate::capture::gpu_buffer::DmaBufAuxPlanes::NONE;
         image
     }
 
-    fn copy_dmabuf_current(&mut self, src: &DmabufPlanes, dst: &DmabufPlanes) -> Result<(), MediaError> {
+    fn copy_dmabuf_current(
+        &mut self,
+        src: &DmabufPlanes,
+        dst: &DmabufPlanes,
+    ) -> Result<(), MediaError> {
         if src.width != dst.width || src.height != dst.height {
             return Err(MediaError::CaptureError(format!(
                 "copy_dmabuf: size {}x{} into {}x{}",
@@ -1136,25 +1324,39 @@ impl EglImporter {
             (self.glEGLImageTargetTexture2DOES)(GL_TEXTURE_2D, dst_image);
             (self.glBindFramebuffer)(GL_FRAMEBUFFER, self.copy_fbo);
             (self.glFramebufferTexture2D)(
-                GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, self.copy_dst_tex, 0,
+                GL_FRAMEBUFFER,
+                GL_COLOR_ATTACHMENT0,
+                GL_TEXTURE_2D,
+                self.copy_dst_tex,
+                0,
             );
         }
         // Texture row 0 is the first row in memory in both buffers and the
         // quad maps it to framebuffer row 0: an upright 1:1 copy.
-        let drawn = self.draw_textured_quad(self.copy_src_tex, self.copy_fbo, dst.width, dst.height);
+        let drawn =
+            self.draw_textured_quad(self.copy_src_tex, self.copy_fbo, dst.width, dst.height);
         let result = unsafe {
             (self.glFinish)();
             let gl_err = (self.glGetError)();
             if !drawn {
                 Err(MediaError::CaptureError("copy_dmabuf: cannot draw".into()))
             } else if gl_err != GL_NO_ERROR {
-                Err(MediaError::CaptureError(format!("copy_dmabuf: GL error 0x{:04X}", gl_err)))
+                Err(MediaError::CaptureError(format!(
+                    "copy_dmabuf: GL error 0x{:04X}",
+                    gl_err
+                )))
             } else {
                 Ok(())
             }
         };
         unsafe {
-            (self.glFramebufferTexture2D)(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+            (self.glFramebufferTexture2D)(
+                GL_FRAMEBUFFER,
+                GL_COLOR_ATTACHMENT0,
+                GL_TEXTURE_2D,
+                0,
+                0,
+            );
             (self.glBindFramebuffer)(GL_FRAMEBUFFER, 0);
             (self.glBindTexture)(GL_TEXTURE_2D, 0);
             (self.eglDestroyImage)(self.display, src_image);
@@ -1165,23 +1367,46 @@ impl EglImporter {
 
     /// Render a textured quad from src_tex into dst_fbo using OpenGL texture sampling.
     /// This forces GPU hardware texture sampling which de-tiles block-linear DMA-BUF memory.
-    fn draw_textured_quad(&self, src_tex: GLuint, dst_fbo: GLuint, width: u32, height: u32) -> bool {
-        let (enable, viewport, matrix_mode, load_identity, ortho, begin, end, tex_coord, vertex) = match (
-            self.glEnable, self.glViewport, self.glMatrixMode, self.glLoadIdentity,
-            self.glOrtho, self.glBegin, self.glEnd, self.glTexCoord2f, self.glVertex2f
-        ) {
-            (Some(e), Some(vp), Some(mm), Some(li), Some(o), Some(b), Some(end), Some(tc), Some(v)) =>
-                (e, vp, mm, li, o, b, end, tc, v),
-            _ => {
-                log::warn!(
+    fn draw_textured_quad(
+        &self,
+        src_tex: GLuint,
+        dst_fbo: GLuint,
+        width: u32,
+        height: u32,
+    ) -> bool {
+        let (enable, viewport, matrix_mode, load_identity, ortho, begin, end, tex_coord, vertex) =
+            match (
+                self.glEnable,
+                self.glViewport,
+                self.glMatrixMode,
+                self.glLoadIdentity,
+                self.glOrtho,
+                self.glBegin,
+                self.glEnd,
+                self.glTexCoord2f,
+                self.glVertex2f,
+            ) {
+                (
+                    Some(e),
+                    Some(vp),
+                    Some(mm),
+                    Some(li),
+                    Some(o),
+                    Some(b),
+                    Some(end),
+                    Some(tc),
+                    Some(v),
+                ) => (e, vp, mm, li, o, b, end, tc, v),
+                _ => {
+                    log::warn!(
                     "draw_textured_quad failed: enable={}, vp={}, mm={}, li={}, ortho={}, begin={}, end={}, tc={}, v={}",
                     self.glEnable.is_some(), self.glViewport.is_some(), self.glMatrixMode.is_some(),
                     self.glLoadIdentity.is_some(), self.glOrtho.is_some(), self.glBegin.is_some(),
                     self.glEnd.is_some(), self.glTexCoord2f.is_some(), self.glVertex2f.is_some()
                 );
-                return false;
-            }
-        };
+                    return false;
+                }
+            };
 
         unsafe {
             (self.glBindFramebuffer)(GL_FRAMEBUFFER, dst_fbo);
@@ -1198,10 +1423,14 @@ impl EglImporter {
             (self.glBindTexture)(GL_TEXTURE_2D, src_tex);
 
             begin(GL_QUADS);
-            tex_coord(0.0, 0.0); vertex(0.0, 0.0);
-            tex_coord(1.0, 0.0); vertex(width as f32, 0.0);
-            tex_coord(1.0, 1.0); vertex(width as f32, height as f32);
-            tex_coord(0.0, 1.0); vertex(0.0, height as f32);
+            tex_coord(0.0, 0.0);
+            vertex(0.0, 0.0);
+            tex_coord(1.0, 0.0);
+            vertex(width as f32, 0.0);
+            tex_coord(1.0, 1.0);
+            vertex(width as f32, height as f32);
+            tex_coord(0.0, 1.0);
+            vertex(0.0, height as f32);
             end();
 
             if let Some(disable) = self.glDisable {
@@ -1231,21 +1460,39 @@ impl EglImporter {
 
             (self.glGenFramebuffers)(1, &mut src_fbo);
             (self.glBindFramebuffer)(GL_READ_FRAMEBUFFER, src_fbo);
-            (self.glFramebufferTexture2D)(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, src_tex, 0);
+            (self.glFramebufferTexture2D)(
+                GL_READ_FRAMEBUFFER,
+                GL_COLOR_ATTACHMENT0,
+                GL_TEXTURE_2D,
+                src_tex,
+                0,
+            );
 
             (self.glGenTextures)(1, &mut dst_tex);
             (self.glBindTexture)(GL_TEXTURE_2D, dst_tex);
             (self.glTexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
             (self.glTexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
             (self.glTexImage2D)(
-                GL_TEXTURE_2D, 0, GL_RGBA as GLint,
-                width as GLsizei, height as GLsizei, 0,
-                GL_RGBA, GL_UNSIGNED_BYTE, std::ptr::null(),
+                GL_TEXTURE_2D,
+                0,
+                GL_RGBA as GLint,
+                width as GLsizei,
+                height as GLsizei,
+                0,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                std::ptr::null(),
             );
 
             (self.glGenFramebuffers)(1, &mut dst_fbo);
             (self.glBindFramebuffer)(GL_FRAMEBUFFER, dst_fbo);
-            (self.glFramebufferTexture2D)(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, dst_tex, 0);
+            (self.glFramebufferTexture2D)(
+                GL_FRAMEBUFFER,
+                GL_COLOR_ATTACHMENT0,
+                GL_TEXTURE_2D,
+                dst_tex,
+                0,
+            );
         }
 
         let rendered = self.draw_textured_quad(src_tex, dst_fbo, width, height);
@@ -1266,9 +1513,12 @@ impl EglImporter {
 
         unsafe {
             (self.glReadPixels)(
-                0, sample_y as GLint,
-                width as GLsizei, sample_rows as GLsizei,
-                GL_RGBA, GL_UNSIGNED_BYTE,
+                0,
+                sample_y as GLint,
+                width as GLsizei,
+                sample_rows as GLsizei,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
                 pixels.as_mut_ptr() as *mut std::ffi::c_void,
             );
             (self.glBindFramebuffer)(GL_FRAMEBUFFER, 0);
@@ -1299,7 +1549,8 @@ impl EglImporter {
                 let idx1 = r1_start + x * 4;
                 if idx0 + 3 < pixels.len() && idx1 + 3 < pixels.len() {
                     for c in 0..3 {
-                        let diff = (pixels[idx0 + c] as i32 - pixels[idx1 + c] as i32).unsigned_abs();
+                        let diff =
+                            (pixels[idx0 + c] as i32 - pixels[idx1 + c] as i32).unsigned_abs();
                         block_diff_sum += diff as u64;
                     }
                     block_count += 1;
@@ -1325,8 +1576,10 @@ impl EglImporter {
         // GBM function types
         type GbmCreateDeviceFn = unsafe extern "C" fn(fd: libc::c_int) -> *mut std::ffi::c_void;
         type GbmBoImportFn = unsafe extern "C" fn(
-            gbm: *mut std::ffi::c_void, type_: u32,
-            buffer: *mut std::ffi::c_void, flags: u32,
+            gbm: *mut std::ffi::c_void,
+            type_: u32,
+            buffer: *mut std::ffi::c_void,
+            flags: u32,
         ) -> *mut std::ffi::c_void;
         type GbmBoGetModifierFn = unsafe extern "C" fn(bo: *mut std::ffi::c_void) -> u64;
         type GbmBoDestroyFn = unsafe extern "C" fn(bo: *mut std::ffi::c_void);
@@ -1350,7 +1603,8 @@ impl EglImporter {
             Err(_) => return 0,
         };
 
-        let gbm_create_device: GbmCreateDeviceFn = match unsafe { gbmlib.get(b"gbm_create_device") } {
+        let gbm_create_device: GbmCreateDeviceFn = match unsafe { gbmlib.get(b"gbm_create_device") }
+        {
             Ok(f) => *f,
             Err(_) => return 0,
         };
@@ -1358,18 +1612,20 @@ impl EglImporter {
             Ok(f) => *f,
             Err(_) => return 0,
         };
-        let gbm_bo_get_modifier: GbmBoGetModifierFn = match unsafe { gbmlib.get(b"gbm_bo_get_modifier") } {
-            Ok(f) => *f,
-            Err(_) => return 0,
-        };
+        let gbm_bo_get_modifier: GbmBoGetModifierFn =
+            match unsafe { gbmlib.get(b"gbm_bo_get_modifier") } {
+                Ok(f) => *f,
+                Err(_) => return 0,
+            };
         let gbm_bo_destroy: GbmBoDestroyFn = match unsafe { gbmlib.get(b"gbm_bo_destroy") } {
             Ok(f) => *f,
             Err(_) => return 0,
         };
-        let gbm_device_destroy: GbmDeviceDestroyFn = match unsafe { gbmlib.get(b"gbm_device_destroy") } {
-            Ok(f) => *f,
-            Err(_) => return 0,
-        };
+        let gbm_device_destroy: GbmDeviceDestroyFn =
+            match unsafe { gbmlib.get(b"gbm_device_destroy") } {
+                Ok(f) => *f,
+                Err(_) => return 0,
+            };
 
         // Open render node
         let render_path = std::ffi::CString::new(
@@ -1384,14 +1640,19 @@ impl EglImporter {
 
         let gbm_dev = unsafe { gbm_create_device(drm_fd) };
         if gbm_dev.is_null() {
-            unsafe { libc::close(drm_fd); }
+            unsafe {
+                libc::close(drm_fd);
+            }
             return 0;
         }
 
         // Dup the fd because gbm_bo_import takes ownership
         let dup_fd = unsafe { libc::dup(fd) };
         if dup_fd < 0 {
-            unsafe { gbm_device_destroy(gbm_dev); libc::close(drm_fd); }
+            unsafe {
+                gbm_device_destroy(gbm_dev);
+                libc::close(drm_fd);
+            }
             return 0;
         }
 
@@ -1405,7 +1666,8 @@ impl EglImporter {
 
         let bo = unsafe {
             gbm_bo_import(
-                gbm_dev, GBM_BO_IMPORT_FD,
+                gbm_dev,
+                GBM_BO_IMPORT_FD,
                 &mut import_data as *mut GbmImportFdData as *mut std::ffi::c_void,
                 0, // usage flags
             )
@@ -1413,7 +1675,9 @@ impl EglImporter {
 
         let modifier = if !bo.is_null() {
             let m = unsafe { gbm_bo_get_modifier(bo) };
-            unsafe { gbm_bo_destroy(bo); }
+            unsafe {
+                gbm_bo_destroy(bo);
+            }
             m
         } else {
             log::debug!("gbm_bo_import failed for fd={}", fd);
@@ -1433,8 +1697,11 @@ impl EglImporter {
     /// extension is unavailable or the query fails.
     fn query_supported_modifiers(&self, fourcc: u32) -> Vec<u64> {
         type QueryModifiersFn = unsafe extern "C" fn(
-            dpy: EGLDisplay, format: EGLint, max_modifiers: EGLint,
-            modifiers: *mut u64, external_only: *mut EGLBoolean,
+            dpy: EGLDisplay,
+            format: EGLint,
+            max_modifiers: EGLint,
+            modifiers: *mut u64,
+            external_only: *mut EGLBoolean,
             num_modifiers: *mut EGLint,
         ) -> EGLBoolean;
 
@@ -1450,10 +1717,20 @@ impl EglImporter {
         // First query: how many modifiers?
         let mut num_modifiers: EGLint = 0;
         let ok = unsafe {
-            query_fn(self.display, fourcc as EGLint, 0, std::ptr::null_mut(), std::ptr::null_mut(), &mut num_modifiers)
+            query_fn(
+                self.display,
+                fourcc as EGLint,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut num_modifiers,
+            )
         };
         if ok != EGL_TRUE || num_modifiers <= 0 {
-            log::debug!("eglQueryDmaBufModifiersEXT: no modifiers for fourcc 0x{:08X}", fourcc);
+            log::debug!(
+                "eglQueryDmaBufModifiersEXT: no modifiers for fourcc 0x{:08X}",
+                fourcc
+            );
             return vec![];
         }
 
@@ -1462,8 +1739,12 @@ impl EglImporter {
         let mut external_only = vec![0u32; num_modifiers as usize];
         let ok = unsafe {
             query_fn(
-                self.display, fourcc as EGLint, num_modifiers,
-                modifiers.as_mut_ptr(), external_only.as_mut_ptr(), &mut num_modifiers,
+                self.display,
+                fourcc as EGLint,
+                num_modifiers,
+                modifiers.as_mut_ptr(),
+                external_only.as_mut_ptr(),
+                &mut num_modifiers,
             )
         };
         if ok != EGL_TRUE {
@@ -1473,7 +1754,9 @@ impl EglImporter {
         modifiers.truncate(num_modifiers as usize);
 
         // Filter out external-only modifiers (they can't be used with GL_TEXTURE_2D)
-        let mut filtered: Vec<u64> = modifiers.iter().zip(external_only.iter())
+        let mut filtered: Vec<u64> = modifiers
+            .iter()
+            .zip(external_only.iter())
             .filter(|(_, &ext)| ext == 0u32)
             .map(|(&m, _)| m)
             .collect();
@@ -1503,7 +1786,10 @@ impl EglImporter {
 
         log::info!(
             "Supported modifiers for fourcc 0x{:08X}: {} total, {} non-external: {:016X?}",
-            fourcc, modifiers.len(), filtered.len(), &filtered
+            fourcc,
+            modifiers.len(),
+            filtered.len(),
+            &filtered
         );
 
         filtered
@@ -1534,7 +1820,9 @@ impl EglImporter {
         );
 
         // Clear EGL errors
-        unsafe { (self.eglGetError)(); }
+        unsafe {
+            (self.eglGetError)();
+        }
 
         // Try eglCreateImageKHR first (EGLint attributes — correct for NVIDIA)
         if let Some(create_khr) = self.eglCreateImageKHR {
@@ -1542,14 +1830,22 @@ impl EglImporter {
                 let modifier_lo = (modifier & 0xFFFFFFFF) as EGLint;
                 let modifier_hi = ((modifier >> 32) & 0xFFFFFFFF) as EGLint;
                 let mut attrs: Vec<EGLint> = vec![
-                    EGL_WIDTH as EGLint, width as EGLint,
-                    EGL_HEIGHT as EGLint, height as EGLint,
-                    EGL_LINUX_DRM_FOURCC_EXT, fourcc as EGLint,
-                    EGL_DMA_BUF_PLANE0_FD_EXT, fd as EGLint,
-                    EGL_DMA_BUF_PLANE0_OFFSET_EXT, offset as EGLint,
-                    EGL_DMA_BUF_PLANE0_PITCH_EXT, stride as EGLint,
-                    EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, modifier_lo,
-                    EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, modifier_hi,
+                    EGL_WIDTH as EGLint,
+                    width as EGLint,
+                    EGL_HEIGHT as EGLint,
+                    height as EGLint,
+                    EGL_LINUX_DRM_FOURCC_EXT,
+                    fourcc as EGLint,
+                    EGL_DMA_BUF_PLANE0_FD_EXT,
+                    fd as EGLint,
+                    EGL_DMA_BUF_PLANE0_OFFSET_EXT,
+                    offset as EGLint,
+                    EGL_DMA_BUF_PLANE0_PITCH_EXT,
+                    stride as EGLint,
+                    EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,
+                    modifier_lo,
+                    EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT,
+                    modifier_hi,
                 ];
                 // EGL_EXT_image_dma_buf_import(_modifiers) attributes of
                 // planes 1..3: FD, OFFSET, PITCH, MODIFIER_LO, MODIFIER_HI.
@@ -1561,55 +1857,88 @@ impl EglImporter {
                 for (i, &(aux_offset, aux_pitch)) in self.aux_planes.as_slice().iter().enumerate() {
                     let a = AUX_PLANE_ATTRS[i];
                     attrs.extend_from_slice(&[
-                        a[0], fd as EGLint,
-                        a[1], aux_offset as EGLint,
-                        a[2], aux_pitch as EGLint,
-                        a[3], modifier_lo,
-                        a[4], modifier_hi,
+                        a[0],
+                        fd as EGLint,
+                        a[1],
+                        aux_offset as EGLint,
+                        a[2],
+                        aux_pitch as EGLint,
+                        a[3],
+                        modifier_lo,
+                        a[4],
+                        modifier_hi,
                     ]);
                 }
                 attrs.push(EGL_NONE);
                 let img = unsafe {
-                    create_khr(self.display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT,
-                        std::ptr::null_mut(), attrs.as_ptr())
+                    create_khr(
+                        self.display,
+                        EGL_NO_CONTEXT,
+                        EGL_LINUX_DMA_BUF_EXT,
+                        std::ptr::null_mut(),
+                        attrs.as_ptr(),
+                    )
                 };
                 img
             } else {
                 let attrs: [EGLint; 13] = [
-                    EGL_WIDTH as EGLint, width as EGLint,
-                    EGL_HEIGHT as EGLint, height as EGLint,
-                    EGL_LINUX_DRM_FOURCC_EXT, fourcc as EGLint,
-                    EGL_DMA_BUF_PLANE0_FD_EXT, fd as EGLint,
-                    EGL_DMA_BUF_PLANE0_OFFSET_EXT, offset as EGLint,
-                    EGL_DMA_BUF_PLANE0_PITCH_EXT, stride as EGLint,
+                    EGL_WIDTH as EGLint,
+                    width as EGLint,
+                    EGL_HEIGHT as EGLint,
+                    height as EGLint,
+                    EGL_LINUX_DRM_FOURCC_EXT,
+                    fourcc as EGLint,
+                    EGL_DMA_BUF_PLANE0_FD_EXT,
+                    fd as EGLint,
+                    EGL_DMA_BUF_PLANE0_OFFSET_EXT,
+                    offset as EGLint,
+                    EGL_DMA_BUF_PLANE0_PITCH_EXT,
+                    stride as EGLint,
                     EGL_NONE,
                 ];
                 unsafe {
-                    create_khr(self.display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT,
-                        std::ptr::null_mut(), attrs.as_ptr())
+                    create_khr(
+                        self.display,
+                        EGL_NO_CONTEXT,
+                        EGL_LINUX_DMA_BUF_EXT,
+                        std::ptr::null_mut(),
+                        attrs.as_ptr(),
+                    )
                 }
             };
             if image != EGL_NO_IMAGE {
                 return Ok(image);
             }
             let err = unsafe { (self.eglGetError)() };
-            log::warn!("eglCreateImageKHR failed: 0x{:04X}, trying eglCreateImage", err);
+            log::warn!(
+                "eglCreateImageKHR failed: 0x{:04X}, trying eglCreateImage",
+                err
+            );
         }
 
         // Fallback: eglCreateImage (EGL 1.5 core, EGLAttrib attributes)
         let attrs: [EGLAttrib; 13] = [
-            EGL_WIDTH as EGLAttrib, width as EGLAttrib,
-            EGL_HEIGHT as EGLAttrib, height as EGLAttrib,
-            EGL_LINUX_DRM_FOURCC_EXT as EGLAttrib, fourcc as EGLAttrib,
-            EGL_DMA_BUF_PLANE0_FD_EXT as EGLAttrib, fd as EGLAttrib,
-            EGL_DMA_BUF_PLANE0_OFFSET_EXT as EGLAttrib, offset as EGLAttrib,
-            EGL_DMA_BUF_PLANE0_PITCH_EXT as EGLAttrib, stride as EGLAttrib,
+            EGL_WIDTH as EGLAttrib,
+            width as EGLAttrib,
+            EGL_HEIGHT as EGLAttrib,
+            height as EGLAttrib,
+            EGL_LINUX_DRM_FOURCC_EXT as EGLAttrib,
+            fourcc as EGLAttrib,
+            EGL_DMA_BUF_PLANE0_FD_EXT as EGLAttrib,
+            fd as EGLAttrib,
+            EGL_DMA_BUF_PLANE0_OFFSET_EXT as EGLAttrib,
+            offset as EGLAttrib,
+            EGL_DMA_BUF_PLANE0_PITCH_EXT as EGLAttrib,
+            stride as EGLAttrib,
             EGL_NONE as EGLAttrib,
         ];
         let image = unsafe {
             (self.eglCreateImage)(
-                self.display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT,
-                std::ptr::null_mut(), attrs.as_ptr(),
+                self.display,
+                EGL_NO_CONTEXT,
+                EGL_LINUX_DMA_BUF_EXT,
+                std::ptr::null_mut(),
+                attrs.as_ptr(),
             )
         };
         if image != EGL_NO_IMAGE {
@@ -1670,7 +1999,10 @@ mod tests {
                             continue;
                         }
                     };
-                    let err = importer.import_dmabuf(-1, 64, 64, 256, 0x34325241, 0, 0).err().map(|e| e.to_string());
+                    let err = importer
+                        .import_dmabuf(-1, 64, 64, 256, 0x34325241, 0, 0)
+                        .err()
+                        .map(|e| e.to_string());
                     let _ = done.send((Some(importer), err));
                 }
             })

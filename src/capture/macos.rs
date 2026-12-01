@@ -22,15 +22,18 @@ use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
-use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_foundation::CFRetained;
+use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::{
-    kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight,
-    CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
+    kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, CVPixelBuffer,
+    CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight,
+    CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
+    CVPixelBufferUnlockBaseAddress,
 };
 use objc2_foundation::{NSArray, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
-    SCContentFilter, SCDisplay, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamOutput, SCStreamOutputType,
+    SCContentFilter, SCDisplay, SCShareableContent, SCStream, SCStreamConfiguration,
+    SCStreamOutput, SCStreamOutputType,
 };
 
 use super::gpu_buffer::GpuBuffer;
@@ -74,13 +77,21 @@ struct Slot {
 
 impl Slot {
     fn new(zero_copy: bool) -> Self {
-        Self { zero_copy, ..Default::default() }
+        Self {
+            zero_copy,
+            ..Default::default()
+        }
     }
 
     fn store(&self, picture: Picture, width: usize, height: usize) {
         let mut latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
         let seq = latest.as_ref().map_or(1, |l| l.seq + 1);
-        *latest = Some(Latest { picture, width: width as u32, height: height as u32, seq });
+        *latest = Some(Latest {
+            picture,
+            width: width as u32,
+            height: height as u32,
+            seq,
+        });
         drop(latest);
         self.ready.notify_all();
     }
@@ -89,9 +100,14 @@ impl Slot {
     /// pixels copied out, reusing the previous allocation.
     fn put(&self, sample: &CMSampleBuffer) {
         // Idle/blank updates carry no pixels: nothing changed on screen.
-        let Some(pixels) = (unsafe { sample.image_buffer() }) else { return };
+        let Some(pixels) = (unsafe { sample.image_buffer() }) else {
+            return;
+        };
         if self.zero_copy {
-            let (width, height) = (CVPixelBufferGetWidth(&pixels), CVPixelBufferGetHeight(&pixels));
+            let (width, height) = (
+                CVPixelBufferGetWidth(&pixels),
+                CVPixelBufferGetHeight(&pixels),
+            );
             if width > 0 && height > 0 {
                 self.store(Picture::Surface(Surface(pixels)), width, height);
             }
@@ -110,14 +126,18 @@ impl Slot {
             let src = unsafe { std::slice::from_raw_parts(base, stride * (height - 1) + row) };
             let reuse = self.latest.lock().unwrap_or_else(|e| e.into_inner()).take();
             let mut data = match reuse {
-                Some(Latest { picture: Picture::Bgra(d), .. }) if d.len() == row * height => d,
+                Some(Latest {
+                    picture: Picture::Bgra(d),
+                    ..
+                }) if d.len() == row * height => d,
                 _ => vec![0u8; row * height],
             };
             if stride == row {
                 data.copy_from_slice(&src[..row * height]);
             } else {
                 for y in 0..height {
-                    data[y * row..(y + 1) * row].copy_from_slice(&src[y * stride..y * stride + row]);
+                    data[y * row..(y + 1) * row]
+                        .copy_from_slice(&src[y * stride..y * stride + row]);
                 }
             }
             self.store(Picture::Bgra(data), width, height);
@@ -141,7 +161,12 @@ define_class!(
 
     unsafe impl SCStreamOutput for CaptureOutput {
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
-        fn did_output(&self, _stream: &SCStream, sample: &CMSampleBuffer, kind: SCStreamOutputType) {
+        fn did_output(
+            &self,
+            _stream: &SCStream,
+            sample: &CMSampleBuffer,
+            kind: SCStreamOutputType,
+        ) {
             if kind == SCStreamOutputType::Screen {
                 self.ivars().slot.put(sample);
             }
@@ -161,7 +186,11 @@ impl CaptureOutput {
 fn display_mode(id: u32) -> (u32, u32, f64, bool) {
     use core_graphics::display::CGDisplay;
     let display = CGDisplay::new(id);
-    let (mut w, mut h, mut hz) = (display.pixels_wide() as u32, display.pixels_high() as u32, 0.0);
+    let (mut w, mut h, mut hz) = (
+        display.pixels_wide() as u32,
+        display.pixels_high() as u32,
+        0.0,
+    );
     if let Some(mode) = display.display_mode() {
         w = mode.pixel_width() as u32;
         h = mode.pixel_height() as u32;
@@ -178,7 +207,11 @@ struct DisplayAwake(u32);
 
 #[link(name = "IOKit", kind = "framework")]
 extern "C" {
-    fn IOPMAssertionDeclareUserActivity(name: core_foundation::string::CFStringRef, kind: u32, id: *mut u32) -> i32;
+    fn IOPMAssertionDeclareUserActivity(
+        name: core_foundation::string::CFStringRef,
+        kind: u32,
+        id: *mut u32,
+    ) -> i32;
     fn IOPMAssertionCreateWithName(
         kind: core_foundation::string::CFStringRef,
         level: u32,
@@ -195,7 +228,8 @@ fn wake_displays() {
     let name = core_foundation::string::CFString::new("Lunaris: a viewer connected");
     let mut id = 0u32;
     // SAFETY: a CF string and an out parameter; the assertion ends by itself.
-    let status = unsafe { IOPMAssertionDeclareUserActivity(name.as_concrete_TypeRef(), 0, &mut id) };
+    let status =
+        unsafe { IOPMAssertionDeclareUserActivity(name.as_concrete_TypeRef(), 0, &mut id) };
     if status != 0 {
         log::warn!("Cannot wake the displays (IOPMAssertionDeclareUserActivity: {status})");
     }
@@ -205,10 +239,18 @@ impl DisplayAwake {
     fn hold() -> Option<Self> {
         use core_foundation::base::TCFType;
         let kind = core_foundation::string::CFString::new("PreventUserIdleDisplaySleep");
-        let name = core_foundation::string::CFString::new("Lunaris: the screen is shown to a viewer");
+        let name =
+            core_foundation::string::CFString::new("Lunaris: the screen is shown to a viewer");
         let mut id = 0u32;
         // SAFETY: CF strings and an out parameter; released in Drop.
-        let status = unsafe { IOPMAssertionCreateWithName(kind.as_concrete_TypeRef(), 255, name.as_concrete_TypeRef(), &mut id) };
+        let status = unsafe {
+            IOPMAssertionCreateWithName(
+                kind.as_concrete_TypeRef(),
+                255,
+                name.as_concrete_TypeRef(),
+                &mut id,
+            )
+        };
         (status == 0).then_some(Self(id))
     }
 }
@@ -267,7 +309,12 @@ fn displays_of(content: &SCShareableContent) -> Vec<Retained<SCDisplay>> {
 impl ScreenCapture for ScreenCaptureKitCapture {
     async fn list_displays(&self) -> Result<Vec<DisplayInfo>, MediaError> {
         let ids: Vec<u32> = tokio::task::spawn_blocking(|| {
-            shareable_content().map(|c| displays_of(&c).iter().map(|d| unsafe { d.displayID() }).collect())
+            shareable_content().map(|c| {
+                displays_of(&c)
+                    .iter()
+                    .map(|d| unsafe { d.displayID() })
+                    .collect()
+            })
         })
         .await
         .map_err(|e| MediaError::CaptureError(e.to_string()))??;
@@ -276,7 +323,14 @@ impl ScreenCapture for ScreenCaptureKitCapture {
             .enumerate()
             .map(|(i, &id)| {
                 let (width, height, refresh_rate, is_primary) = display_mode(id);
-                DisplayInfo { id: id.to_string(), name: format!("Display {}", i + 1), width, height, refresh_rate, is_primary }
+                DisplayInfo {
+                    id: id.to_string(),
+                    name: format!("Display {}", i + 1),
+                    width,
+                    height,
+                    refresh_rate,
+                    is_primary,
+                }
             })
             .collect())
     }
@@ -321,7 +375,11 @@ impl ScreenCapture for ScreenCaptureKitCapture {
         let fps = config.fps.max(1) as i32;
 
         let filter = unsafe {
-            SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), display, &NSArray::new())
+            SCContentFilter::initWithDisplay_excludingWindows(
+                SCContentFilter::alloc(),
+                display,
+                &NSArray::new(),
+            )
         };
         let stream_config = unsafe { SCStreamConfiguration::new() };
         unsafe {
@@ -343,7 +401,12 @@ impl ScreenCapture for ScreenCaptureKitCapture {
         let output = CaptureOutput::new(slot.clone());
         let queue = DispatchQueue::new("lunaris.capture", None);
         let stream = unsafe {
-            SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &stream_config, None)
+            SCStream::initWithFilter_configuration_delegate(
+                SCStream::alloc(),
+                &filter,
+                &stream_config,
+                None,
+            )
         };
         unsafe {
             stream.addStreamOutput_type_sampleHandlerQueue_error(
@@ -352,11 +415,17 @@ impl ScreenCapture for ScreenCaptureKitCapture {
                 Some(&queue),
             )
         }
-        .map_err(|e| MediaError::CaptureError(format!("ScreenCaptureKit: {}", e.localizedDescription())))?;
+        .map_err(|e| {
+            MediaError::CaptureError(format!("ScreenCaptureKit: {}", e.localizedDescription()))
+        })?;
         wait_completion(|done| unsafe { stream.startCaptureWithCompletionHandler(Some(done)) })?;
         log::info!(
             "ScreenCaptureKit capture of display {id} at {width}x{height}, up to {fps} fps ({})",
-            if zero_copy { "zero copy: NV12 IOSurfaces to VideoToolbox" } else { "BGRA copied through the CPU" }
+            if zero_copy {
+                "zero copy: NV12 IOSurfaces to VideoToolbox"
+            } else {
+                "BGRA copied through the CPU"
+            }
         );
 
         self.stream = Some(stream);
@@ -381,7 +450,11 @@ impl ScreenCapture for ScreenCaptureKitCapture {
         // one, for a frame that is just late.
         let slot = self.slot.clone();
         let taken = self.taken_seq;
-        let wait = if self.last.is_none() { Duration::from_secs(3) } else { self.frame_interval / 4 };
+        let wait = if self.last.is_none() {
+            Duration::from_secs(3)
+        } else {
+            self.frame_interval / 4
+        };
         let fresh = tokio::task::spawn_blocking(move || {
             let mut latest = slot.latest.lock().unwrap_or_else(|e| e.into_inner());
             let deadline = Instant::now() + wait;
@@ -390,7 +463,11 @@ impl ScreenCapture for ScreenCaptureKitCapture {
                 if left.is_zero() {
                     return None;
                 }
-                latest = slot.ready.wait_timeout(latest, left).unwrap_or_else(|e| e.into_inner()).0;
+                latest = slot
+                    .ready
+                    .wait_timeout(latest, left)
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
             }
             latest.clone()
         })
@@ -404,13 +481,16 @@ impl ScreenCapture for ScreenCaptureKitCapture {
         }
         let Some(last) = self.last.as_ref() else {
             return Err(MediaError::CaptureError(
-                "no picture from ScreenCaptureKit yet: is Screen Recording allowed for Lunaris?".into(),
+                "no picture from ScreenCaptureKit yet: is Screen Recording allowed for Lunaris?"
+                    .into(),
             ));
         };
         let (buffer, format) = match &last.picture {
             // One more retain, owned by the GpuBuffer (released on drop).
             Picture::Surface(s) => (
-                GpuBuffer::CVPixelBuffer { pixel_buffer: CFRetained::into_raw(s.0.clone()).as_ptr().cast() },
+                GpuBuffer::CVPixelBuffer {
+                    pixel_buffer: CFRetained::into_raw(s.0.clone()).as_ptr().cast(),
+                },
                 PixelFormat::NV12,
             ),
             Picture::Bgra(data) => (
@@ -437,7 +517,9 @@ impl ScreenCapture for ScreenCaptureKitCapture {
 
     async fn stop(&mut self) -> Result<(), MediaError> {
         if let Some(stream) = self.stream.take() {
-            let result = wait_completion(|done| unsafe { stream.stopCaptureWithCompletionHandler(Some(done)) });
+            let result = wait_completion(|done| unsafe {
+                stream.stopCaptureWithCompletionHandler(Some(done))
+            });
             log::info!("Stopped ScreenCaptureKit capture");
             result?;
         }

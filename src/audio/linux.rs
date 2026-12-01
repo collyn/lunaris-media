@@ -105,15 +105,18 @@ impl AudioCapture for LinuxAudioCapture {
         let thread = std::thread::Builder::new()
             .name("lunaris-audio-capture".into())
             .spawn(move || {
-                if let Err(e) =
-                    run_audio_stream(tx, shutdown, sample_rate, channels, frame_size_ms, microphone)
-                {
+                if let Err(e) = run_audio_stream(
+                    tx,
+                    shutdown,
+                    sample_rate,
+                    channels,
+                    frame_size_ms,
+                    microphone,
+                ) {
                     log::error!("Audio stream thread error: {e}");
                 }
             })
-            .map_err(|e| {
-                MediaError::AudioError(format!("Failed to spawn audio thread: {e}"))
-            })?;
+            .map_err(|e| MediaError::AudioError(format!("Failed to spawn audio thread: {e}")))?;
 
         self.stream_thread = Some(thread);
         self.frame_rx = Some(rx);
@@ -135,13 +138,13 @@ impl AudioCapture for LinuxAudioCapture {
     /// to be called from a blocking Tokio task (see
     /// [`MediaPipeline::audio_task`](crate::pipeline::MediaPipeline)).
     fn next_frame(&mut self) -> Result<EncodedAudioFrame, MediaError> {
-        let rx = self.frame_rx.as_ref().ok_or_else(|| {
-            MediaError::AudioError("Audio capture not started".into())
-        })?;
+        let rx = self
+            .frame_rx
+            .as_ref()
+            .ok_or_else(|| MediaError::AudioError("Audio capture not started".into()))?;
 
-        rx.recv().map_err(|_| {
-            MediaError::AudioError("Audio frame channel closed".into())
-        })
+        rx.recv()
+            .map_err(|_| MediaError::AudioError("Audio frame channel closed".into()))
     }
 
     /// Stop the audio capture session and release all resources.
@@ -269,12 +272,21 @@ fn run_audio_stream(
     // output the user picks.
     match pulse::Recorder::open(pulse::DEFAULT_MONITOR, sample_rate, channels, frame_size_ms) {
         Ok(recorder) => {
-            log::info!("Audio thread: recording the default output (@DEFAULT_MONITOR@) through PulseAudio");
+            log::info!(
+                "Audio thread: recording the default output (@DEFAULT_MONITOR@) through PulseAudio"
+            );
             // The microphone, mixed in when asked for.
             let mic = if microphone {
-                match pulse::Recorder::open(pulse::DEFAULT_SOURCE, sample_rate, channels, frame_size_ms) {
+                match pulse::Recorder::open(
+                    pulse::DEFAULT_SOURCE,
+                    sample_rate,
+                    channels,
+                    frame_size_ms,
+                ) {
                     Ok(m) => {
-                        log::info!("Audio thread: mixing in the default microphone (@DEFAULT_SOURCE@)");
+                        log::info!(
+                            "Audio thread: mixing in the default microphone (@DEFAULT_SOURCE@)"
+                        );
                         Some(m)
                     }
                     Err(e) => {
@@ -411,13 +423,11 @@ fn run_cpal_stream(
             |err| log::error!("cpal stream error: {err}"),
             None,
         )
-        .map_err(|e| {
-            MediaError::AudioError(format!("Failed to build cpal input stream: {e}"))
-        })?;
+        .map_err(|e| MediaError::AudioError(format!("Failed to build cpal input stream: {e}")))?;
 
-    stream.play().map_err(|e| {
-        MediaError::AudioError(format!("Failed to start cpal stream: {e}"))
-    })?;
+    stream
+        .play()
+        .map_err(|e| MediaError::AudioError(format!("Failed to start cpal stream: {e}")))?;
 
     log::info!("Audio stream playing");
 
@@ -484,13 +494,24 @@ mod pulse {
     }
 
     impl Recorder {
-        pub fn open(device: &CStr, sample_rate: u32, channels: u16, frame_size_ms: u32) -> Result<Self, String> {
+        pub fn open(
+            device: &CStr,
+            sample_rate: u32,
+            channels: u16,
+            frame_size_ms: u32,
+        ) -> Result<Self, String> {
             unsafe {
                 let lib = libloading::Library::new("libpulse-simple.so.0")
                     .map_err(|e| format!("cannot load libpulse-simple: {e}"))?;
-                let new: NewFn = *lib.get::<NewFn>(b"pa_simple_new\0").map_err(|e| e.to_string())?;
-                let read: ReadFn = *lib.get::<ReadFn>(b"pa_simple_read\0").map_err(|e| e.to_string())?;
-                let free: FreeFn = *lib.get::<FreeFn>(b"pa_simple_free\0").map_err(|e| e.to_string())?;
+                let new: NewFn = *lib
+                    .get::<NewFn>(b"pa_simple_new\0")
+                    .map_err(|e| e.to_string())?;
+                let read: ReadFn = *lib
+                    .get::<ReadFn>(b"pa_simple_read\0")
+                    .map_err(|e| e.to_string())?;
+                let free: FreeFn = *lib
+                    .get::<FreeFn>(b"pa_simple_free\0")
+                    .map_err(|e| e.to_string())?;
                 let strerror = lib.get::<StrErrorFn>(b"pa_strerror\0").ok().map(|f| *f);
 
                 let spec = SampleSpec {
@@ -527,7 +548,13 @@ mod pulse {
                         .unwrap_or_else(|| format!("error {err}"));
                     return Err(format!("cannot record {}: {msg}", device.to_string_lossy()));
                 }
-                Ok(Self { handle, read, free, strerror, _lib: lib })
+                Ok(Self {
+                    handle,
+                    read,
+                    free,
+                    strerror,
+                    _lib: lib,
+                })
             }
         }
 

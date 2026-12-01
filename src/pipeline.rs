@@ -343,7 +343,11 @@ impl MediaPipeline {
         };
         log::info!(
             "Pipeline pacing: {}",
-            if self_paced { "frame-driven (capture paces)" } else { "fixed-rate ticker" }
+            if self_paced {
+                "frame-driven (capture paces)"
+            } else {
+                "fixed-rate ticker"
+            }
         );
         let mut frame_ticker = tokio::time::interval(tick_interval(target_interval));
         frame_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

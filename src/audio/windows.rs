@@ -64,8 +64,7 @@ impl AudioCapture for WindowsAudioCapture {
         let thread = std::thread::Builder::new()
             .name("lunaris-audio-capture".into())
             .spawn(move || {
-                if let Err(e) =
-                    run_audio_stream(tx, shutdown, sample_rate, channels, frame_size_ms)
+                if let Err(e) = run_audio_stream(tx, shutdown, sample_rate, channels, frame_size_ms)
                 {
                     log::error!("Audio stream thread error: {e}");
                 }

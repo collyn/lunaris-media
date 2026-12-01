@@ -40,7 +40,11 @@ const SAME_HANDLE_IMAGE_EVERY: std::time::Duration = std::time::Duration::from_m
 
 /// Whether the cursor's image is read on this poll: a new handle, or the
 /// same one for a while.
-fn reads_image(last: Option<(isize, std::time::Instant)>, handle: isize, now: std::time::Instant) -> bool {
+fn reads_image(
+    last: Option<(isize, std::time::Instant)>,
+    handle: isize,
+    now: std::time::Instant,
+) -> bool {
     match last {
         Some((h, at)) => h != handle || now.duration_since(at) >= SAME_HANDLE_IMAGE_EVERY,
         None => true,
@@ -234,7 +238,14 @@ fn draw_icon_to_bgra(icon: HICON, width: u32, height: u32, background: [u8; 3]) 
         }
 
         let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-        let dib = match CreateDIBSection(Some(screen_dc), &mut info, DIB_RGB_COLORS, &mut bits, None, 0) {
+        let dib = match CreateDIBSection(
+            Some(screen_dc),
+            &mut info,
+            DIB_RGB_COLORS,
+            &mut bits,
+            None,
+            0,
+        ) {
             Ok(bitmap) => bitmap,
             Err(_) => {
                 let _ = DeleteDC(memory_dc);
@@ -560,7 +571,11 @@ mod image_read_tests {
         assert!(reads_image(None, 7, t));
         assert!(reads_image(Some((7, t)), 8, t + Duration::from_millis(4)));
         assert!(!reads_image(Some((7, t)), 7, t + Duration::from_millis(4)));
-        assert!(!reads_image(Some((7, t)), 7, t + Duration::from_millis(249)));
+        assert!(!reads_image(
+            Some((7, t)),
+            7,
+            t + Duration::from_millis(249)
+        ));
         assert!(reads_image(Some((7, t)), 7, t + Duration::from_millis(250)));
     }
 }

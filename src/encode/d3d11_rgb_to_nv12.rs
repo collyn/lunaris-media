@@ -20,17 +20,35 @@
 /// The rows that turn R'G'B' (0..1) into Y', Cb, Cr (0..1): `xyz` are the
 /// weights of R, G and B, `w` is added.
 pub fn yuv_rows(bt709: bool, full_range: bool) -> [[f32; 4]; 3] {
-    let (kr, kb) = if bt709 { (0.2126f32, 0.0722f32) } else { (0.299f32, 0.114f32) };
+    let (kr, kb) = if bt709 {
+        (0.2126f32, 0.0722f32)
+    } else {
+        (0.299f32, 0.114f32)
+    };
     let kg = 1.0 - kr - kb;
     // 8-bit: limited range is 16..235 for luma and 16..240 for colour.
-    let (y_scale, y_add, c_scale) = if full_range { (1.0, 0.0, 1.0) } else { (219.0 / 255.0, 16.0 / 255.0, 224.0 / 255.0) };
+    let (y_scale, y_add, c_scale) = if full_range {
+        (1.0, 0.0, 1.0)
+    } else {
+        (219.0 / 255.0, 16.0 / 255.0, 224.0 / 255.0)
+    };
     let c_add = 128.0 / 255.0;
     let u = 0.5 / (1.0 - kb);
     let v = 0.5 / (1.0 - kr);
     [
         [kr * y_scale, kg * y_scale, kb * y_scale, y_add],
-        [-kr * u * c_scale, -kg * u * c_scale, (1.0 - kb) * u * c_scale, c_add],
-        [(1.0 - kr) * v * c_scale, -kg * v * c_scale, -kb * v * c_scale, c_add],
+        [
+            -kr * u * c_scale,
+            -kg * u * c_scale,
+            (1.0 - kb) * u * c_scale,
+            c_add,
+        ],
+        [
+            (1.0 - kr) * v * c_scale,
+            -kg * v * c_scale,
+            -kb * v * c_scale,
+            c_add,
+        ],
     ]
 }
 
@@ -104,12 +122,21 @@ float2 ps_uv(vs_out i) : SV_Target {
         );
         if let Err(e) = result {
             let text = errors
-                .map(|b| String::from_utf8_lossy(std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize())).into_owned())
+                .map(|b| {
+                    String::from_utf8_lossy(std::slice::from_raw_parts(
+                        b.GetBufferPointer() as *const u8,
+                        b.GetBufferSize(),
+                    ))
+                    .into_owned()
+                })
                 .unwrap_or_default();
             return Err(format!("D3DCompile failed: {e} {text}"));
         }
         let blob = code.ok_or("D3DCompile gave no code")?;
-        Ok(std::slice::from_raw_parts(blob.GetBufferPointer() as *const u8, blob.GetBufferSize()).to_vec())
+        Ok(
+            std::slice::from_raw_parts(blob.GetBufferPointer() as *const u8, blob.GetBufferSize())
+                .to_vec(),
+        )
     }
 
     struct Target {
@@ -137,17 +164,27 @@ float2 ps_uv(vs_out i) : SV_Target {
     impl RgbToNv12 {
         /// # Safety
         /// `device` is a live D3D11 device.
-        pub unsafe fn new(device: &ID3D11Device, bt709: bool, full_range: bool) -> Result<Self, String> {
+        pub unsafe fn new(
+            device: &ID3D11Device,
+            bt709: bool,
+            full_range: bool,
+        ) -> Result<Self, String> {
             let err = |what: &str, e: windows::core::Error| format!("{what} failed: {e}");
             let vs_code = compile(b"vs_main\0", b"vs_4_0\0")?;
             let y_code = compile(b"ps_y\0", b"ps_4_0\0")?;
             let uv_code = compile(b"ps_uv\0", b"ps_4_0\0")?;
             let mut vertex = None;
-            device.CreateVertexShader(&vs_code, None, Some(&mut vertex)).map_err(|e| err("CreateVertexShader", e))?;
+            device
+                .CreateVertexShader(&vs_code, None, Some(&mut vertex))
+                .map_err(|e| err("CreateVertexShader", e))?;
             let mut luma = None;
-            device.CreatePixelShader(&y_code, None, Some(&mut luma)).map_err(|e| err("CreatePixelShader (luma)", e))?;
+            device
+                .CreatePixelShader(&y_code, None, Some(&mut luma))
+                .map_err(|e| err("CreatePixelShader (luma)", e))?;
             let mut chroma = None;
-            device.CreatePixelShader(&uv_code, None, Some(&mut chroma)).map_err(|e| err("CreatePixelShader (colour)", e))?;
+            device
+                .CreatePixelShader(&uv_code, None, Some(&mut chroma))
+                .map_err(|e| err("CreatePixelShader (colour)", e))?;
             let sampler_desc = D3D11_SAMPLER_DESC {
                 Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
                 AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
@@ -158,7 +195,9 @@ float2 ps_uv(vs_out i) : SV_Target {
                 ..Default::default()
             };
             let mut sampler = None;
-            device.CreateSamplerState(&sampler_desc, Some(&mut sampler)).map_err(|e| err("CreateSamplerState", e))?;
+            device
+                .CreateSamplerState(&sampler_desc, Some(&mut sampler))
+                .map_err(|e| err("CreateSamplerState", e))?;
             let buffer_desc = D3D11_BUFFER_DESC {
                 ByteWidth: 64,
                 Usage: D3D11_USAGE_DEFAULT,
@@ -166,7 +205,9 @@ float2 ps_uv(vs_out i) : SV_Target {
                 ..Default::default()
             };
             let mut constants = None;
-            device.CreateBuffer(&buffer_desc, None, Some(&mut constants)).map_err(|e| err("CreateBuffer", e))?;
+            device
+                .CreateBuffer(&buffer_desc, None, Some(&mut constants))
+                .map_err(|e| err("CreateBuffer", e))?;
             Ok(Self {
                 device: device.clone(),
                 vertex: vertex.ok_or("no vertex shader")?,
@@ -181,7 +222,10 @@ float2 ps_uv(vs_out i) : SV_Target {
             })
         }
 
-        unsafe fn source(&mut self, texture: &ID3D11Texture2D) -> Result<ID3D11ShaderResourceView, String> {
+        unsafe fn source(
+            &mut self,
+            texture: &ID3D11Texture2D,
+        ) -> Result<ID3D11ShaderResourceView, String> {
             let key = texture.as_raw() as usize;
             if let Some((_, view)) = self.sources.iter().find(|(k, _)| *k == key) {
                 return Ok(view.clone());
@@ -189,7 +233,12 @@ float2 ps_uv(vs_out i) : SV_Target {
             let desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 ViewDimension: windows::Win32::Graphics::Direct3D::D3D11_SRV_DIMENSION_TEXTURE2D,
-                Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1 } },
+                Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
+                    Texture2D: D3D11_TEX2D_SRV {
+                        MostDetailedMip: 0,
+                        MipLevels: 1,
+                    },
+                },
             };
             let mut view = None;
             self.device
@@ -204,9 +253,18 @@ float2 ps_uv(vs_out i) : SV_Target {
             Ok(view)
         }
 
-        unsafe fn target(&mut self, texture: &ID3D11Texture2D, slice: u32, array: bool) -> Result<(ID3D11RenderTargetView, ID3D11RenderTargetView), String> {
+        unsafe fn target(
+            &mut self,
+            texture: &ID3D11Texture2D,
+            slice: u32,
+            array: bool,
+        ) -> Result<(ID3D11RenderTargetView, ID3D11RenderTargetView), String> {
             let key = texture.as_raw() as usize;
-            if let Some(t) = self.targets.iter().find(|t| t.texture == key && t.slice == slice) {
+            if let Some(t) = self
+                .targets
+                .iter()
+                .find(|t| t.texture == key && t.slice == slice)
+            {
                 return Ok((t.luma.clone(), t.chroma.clone()));
             }
             // A plane of an NV12 texture is a render target by its format:
@@ -217,14 +275,20 @@ float2 ps_uv(vs_out i) : SV_Target {
                         Format: format,
                         ViewDimension: D3D11_RTV_DIMENSION_TEXTURE2DARRAY,
                         Anonymous: D3D11_RENDER_TARGET_VIEW_DESC_0 {
-                            Texture2DArray: D3D11_TEX2D_ARRAY_RTV { MipSlice: 0, FirstArraySlice: slice, ArraySize: 1 },
+                            Texture2DArray: D3D11_TEX2D_ARRAY_RTV {
+                                MipSlice: 0,
+                                FirstArraySlice: slice,
+                                ArraySize: 1,
+                            },
                         },
                     }
                 } else {
                     D3D11_RENDER_TARGET_VIEW_DESC {
                         Format: format,
                         ViewDimension: D3D11_RTV_DIMENSION_TEXTURE2D,
-                        Anonymous: D3D11_RENDER_TARGET_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_RTV { MipSlice: 0 } },
+                        Anonymous: D3D11_RENDER_TARGET_VIEW_DESC_0 {
+                            Texture2D: D3D11_TEX2D_RTV { MipSlice: 0 },
+                        },
                     }
                 };
                 let mut out = None;
@@ -239,7 +303,12 @@ float2 ps_uv(vs_out i) : SV_Target {
             if self.targets.len() >= 16 {
                 self.targets.remove(0);
             }
-            self.targets.push(Target { texture: key, slice, luma: luma.clone(), chroma: chroma.clone() });
+            self.targets.push(Target {
+                texture: key,
+                slice,
+                luma: luma.clone(),
+                chroma: chroma.clone(),
+            });
             Ok((luma, chroma))
         }
 
@@ -262,16 +331,28 @@ float2 ps_uv(vs_out i) : SV_Target {
             source.GetDesc(&mut src);
             target.GetDesc(&mut dst);
             if src.Format != DXGI_FORMAT_B8G8R8A8_UNORM || dst.Format != DXGI_FORMAT_NV12 {
-                return Err(format!("formats {} -> {} are not BGRA -> NV12", src.Format.0, dst.Format.0));
+                return Err(format!(
+                    "formats {} -> {} are not BGRA -> NV12",
+                    src.Format.0, dst.Format.0
+                ));
             }
-            if src.ArraySize != 1 || src.SampleDesc.Count != 1 || src.BindFlags & D3D11_BIND_SHADER_RESOURCE.0 as u32 == 0 {
+            if src.ArraySize != 1
+                || src.SampleDesc.Count != 1
+                || src.BindFlags & D3D11_BIND_SHADER_RESOURCE.0 as u32 == 0
+            {
                 return Err("the source cannot be sampled (an array, multisampled or without the shader-resource flag)".into());
             }
             if dst.BindFlags & D3D11_BIND_RENDER_TARGET.0 as u32 == 0 {
                 return Err("the target is no render target".into());
             }
-            if (src.Width, src.Height) != (dst.Width, dst.Height) || src.Width % 2 != 0 || src.Height % 2 != 0 {
-                return Err(format!("sizes {}x{} -> {}x{}", src.Width, src.Height, dst.Width, dst.Height));
+            if (src.Width, src.Height) != (dst.Width, dst.Height)
+                || src.Width % 2 != 0
+                || src.Height % 2 != 0
+            {
+                return Err(format!(
+                    "sizes {}x{} -> {}x{}",
+                    src.Width, src.Height, dst.Width, dst.Height
+                ));
             }
             let image = self.source(source)?;
             let (luma, chroma) = self.target(target, slice, dst.ArraySize > 1)?;
@@ -283,7 +364,14 @@ float2 ps_uv(vs_out i) : SV_Target {
                 data[8..12].copy_from_slice(&self.rows[2]);
                 data[12] = 1.0 / src.Width as f32;
                 data[13] = 1.0 / src.Height as f32;
-                context.UpdateSubresource(&self.constants, 0, None, data.as_ptr() as *const _, 0, 0);
+                context.UpdateSubresource(
+                    &self.constants,
+                    0,
+                    None,
+                    data.as_ptr() as *const _,
+                    0,
+                    0,
+                );
                 self.size = (src.Width, src.Height);
             }
 
@@ -299,7 +387,14 @@ float2 ps_uv(vs_out i) : SV_Target {
             context.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
             context.PSSetShaderResources(0, Some(&[Some(image)]));
 
-            let viewport = |w: u32, h: u32| D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: w as f32, Height: h as f32, MinDepth: 0.0, MaxDepth: 1.0 };
+            let viewport = |w: u32, h: u32| D3D11_VIEWPORT {
+                TopLeftX: 0.0,
+                TopLeftY: 0.0,
+                Width: w as f32,
+                Height: h as f32,
+                MinDepth: 0.0,
+                MaxDepth: 1.0,
+            };
             context.OMSetRenderTargets(Some(&[Some(luma)]), None);
             context.RSSetViewports(Some(&[viewport(src.Width, src.Height)]));
             context.PSSetShader(&self.luma, None);
@@ -325,7 +420,10 @@ mod tests {
 
     fn convert(rows: &[[f32; 4]; 3], rgb: [u8; 3]) -> [u8; 3] {
         let c = rgb.map(|v| v as f32 / 255.0);
-        [0, 1, 2].map(|i| ((rows[i][0] * c[0] + rows[i][1] * c[1] + rows[i][2] * c[2] + rows[i][3]) * 255.0).round() as u8)
+        [0, 1, 2].map(|i| {
+            ((rows[i][0] * c[0] + rows[i][1] * c[1] + rows[i][2] * c[2] + rows[i][3]) * 255.0)
+                .round() as u8
+        })
     }
 
     #[test]
@@ -342,7 +440,10 @@ mod tests {
     #[test]
     fn bt601_and_full_range() {
         assert_eq!(convert(&yuv_rows(false, false), [255, 0, 0]), [81, 90, 240]);
-        assert_eq!(convert(&yuv_rows(true, true), [255, 255, 255]), [255, 128, 128]);
+        assert_eq!(
+            convert(&yuv_rows(true, true), [255, 255, 255]),
+            [255, 128, 128]
+        );
         assert_eq!(convert(&yuv_rows(true, true), [0, 0, 0]), [0, 128, 128]);
         assert_eq!(convert(&yuv_rows(false, true), [255, 0, 0]), [76, 85, 255]);
     }

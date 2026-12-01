@@ -13,20 +13,18 @@
 
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::WAIT_ABANDONED;
-use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED};
 use crate::win_desktop::sync_thread_desktop;
-use crate::win_timer::{
-    qpc_to_instant, HighPrecisionTimer, SleepOvershootLogger, TimerResolution,
-};
-use windows::Win32::Graphics::Dxgi::*;
-use windows::Win32::Graphics::Dxgi::Common::*;
+use crate::win_timer::{qpc_to_instant, HighPrecisionTimer, SleepOvershootLogger, TimerResolution};
+use windows::core::Interface;
+use windows::Win32::Foundation::WAIT_ABANDONED;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
-use windows::core::Interface;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::*;
+use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED};
 
-use crate::capture::{CapturedFrame, ScreenCapture};
 use crate::capture::gpu_buffer::GpuBuffer;
+use crate::capture::{CapturedFrame, ScreenCapture};
 use crate::error::MediaError;
 use crate::types::*;
 
@@ -64,7 +62,10 @@ impl KeepAwake {
         if handle.is_none() {
             log::warn!("Could not start the keep-display-awake thread");
         }
-        Self { stop_tx: Some(tx), handle }
+        Self {
+            stop_tx: Some(tx),
+            handle,
+        }
     }
 }
 
@@ -486,8 +487,15 @@ impl DxgiCapture {
         // virtual desktop metrics SendInput's VIRTUALDESK is scaled to.
         unsafe {
             use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
-            let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-            let r = if GetMonitorInfoW(desc.Monitor, &mut info).as_bool() { info.rcMonitor } else { rect };
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let r = if GetMonitorInfoW(desc.Monitor, &mut info).as_bool() {
+                info.rcMonitor
+            } else {
+                rect
+            };
             let key = if id.is_empty() { "default" } else { id };
             crate::input::note_windows_display_rect(key, (r.left, r.top, r.right, r.bottom));
         }
@@ -502,10 +510,7 @@ impl DxgiCapture {
     /// `SetThreadExecutionState(ES_DISPLAY_REQUIRED); Sleep(500);` tries to
     /// power the display on before the second pass (lines 563-567).
     /// Adaptation: `tokio::time::sleep` instead of `Sleep` (this is async code).
-    async fn find_and_duplicate(
-        device: &ID3D11Device,
-        id: &str,
-    ) -> Result<Duplicated, MediaError> {
+    async fn find_and_duplicate(device: &ID3D11Device, id: &str) -> Result<Duplicated, MediaError> {
         let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }
             .map_err(|e| MediaError::CaptureError(format!("Failed to create DXGIFactory1: {e}")))?;
 
@@ -531,12 +536,15 @@ impl DxgiCapture {
     /// What the caller already understands as "no new frame yet": the frame
     /// `DXGI_ERROR_WAIT_TIMEOUT` produces (`is_new_frame: false`).
     fn timeout_frame(&mut self) -> CapturedFrame {
-        let timestamp = self.start_time.as_ref().map_or(0, |t| t.elapsed().as_micros() as u64);
+        let timestamp = self
+            .start_time
+            .as_ref()
+            .map_or(0, |t| t.elapsed().as_micros() as u64);
 
         // Return a keepalive frame at most once every 500ms when screen is static
-        let need_keepalive = self
-            .last_returned_time
-            .map_or(true, |t| t.elapsed() >= std::time::Duration::from_millis(500));
+        let need_keepalive = self.last_returned_time.map_or(true, |t| {
+            t.elapsed() >= std::time::Duration::from_millis(500)
+        });
 
         if self.use_zero_copy {
             if need_keepalive && self.gpu_texture.is_some() {
@@ -621,7 +629,11 @@ impl DxgiCapture {
         let mut desktop_resource = None;
 
         let result = unsafe {
-            duplication.AcquireNextFrame(timeout.as_millis() as u32, &mut frame_info, &mut desktop_resource)
+            duplication.AcquireNextFrame(
+                timeout.as_millis() as u32,
+                &mut frame_info,
+                &mut desktop_resource,
+            )
         };
 
         // Mapping of duplication_t::next_frame (display_base.cpp:158-182):
@@ -671,8 +683,14 @@ impl DxgiCapture {
         // display_vram.cpp:1383-1390: the time the frame was displayed,
         // `max(LastPresentTime, LastMouseUpdateTime)` (QPC) translated to the
         // monotonic clock.
-        let qpc_displayed = frame_info.LastPresentTime.max(frame_info.LastMouseUpdateTime);
-        let frame_timestamp = if qpc_displayed != 0 { qpc_to_instant(qpc_displayed) } else { None };
+        let qpc_displayed = frame_info
+            .LastPresentTime
+            .max(frame_info.LastMouseUpdateTime);
+        let frame_timestamp = if qpc_displayed != 0 {
+            qpc_to_instant(qpc_displayed)
+        } else {
+            None
+        };
 
         // Adaptation: Sunshine fetches the texture only when `frame_update_flag`
         // and otherwise forwards its saved last image with the cursor blended
@@ -746,10 +764,14 @@ impl DxgiCapture {
                     context.CopyResource(&staging, &texture);
                     context.Flush();
                     let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-                    if context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).is_ok() {
+                    if context
+                        .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                        .is_ok()
+                    {
                         let stride = mapped.RowPitch;
                         let data_size = (stride * self.height) as usize;
-                        let data_slice = std::slice::from_raw_parts(mapped.pData as *const u8, data_size);
+                        let data_slice =
+                            std::slice::from_raw_parts(mapped.pData as *const u8, data_size);
                         let black = is_buffer_black(data_slice);
                         context.Unmap(&staging, 0);
                         black
@@ -829,9 +851,8 @@ impl DxgiCapture {
 
         let stride = mapped.RowPitch;
         let data_size = (stride * self.height) as usize;
-        let mut data = unsafe {
-            std::slice::from_raw_parts(mapped.pData as *const u8, data_size).to_vec()
-        };
+        let mut data =
+            unsafe { std::slice::from_raw_parts(mapped.pData as *const u8, data_size).to_vec() };
 
         unsafe {
             context.Unmap(&staging, 0);
@@ -891,7 +912,12 @@ impl ScreenCapture for DxgiCapture {
             let width = (rect.right - rect.left) as u32;
             let height = (rect.bottom - rect.top) as u32;
 
-            let name_chars: Vec<u16> = desc.DeviceName.iter().take_while(|&&c| c != 0).copied().collect();
+            let name_chars: Vec<u16> = desc
+                .DeviceName
+                .iter()
+                .take_while(|&&c| c != 0)
+                .copied()
+                .collect();
             let name = String::from_utf16_lossy(&name_chars);
 
             displays.push(DisplayInfo {
@@ -960,9 +986,9 @@ impl ScreenCapture for DxgiCapture {
         self.frame_pacing_group_start = None;
         self.frame_pacing_group_frames = 0;
         self.sleep_overshoot_logger.reset(); // display_base.cpp:263
-        // `timer = create_high_precision_timer()` and the timer resolution
-        // request of `streaming_will_start()` (misc.cpp:1218-1225). Restored in
-        // `stop()` (`streaming_will_stop()`, misc.cpp:1306-1314).
+                                             // `timer = create_high_precision_timer()` and the timer resolution
+                                             // request of `streaming_will_start()` (misc.cpp:1218-1225). Restored in
+                                             // `stop()` (`streaming_will_stop()`, misc.cpp:1306-1314).
         self.timer = Some(HighPrecisionTimer::new());
         self.timer_resolution = Some(TimerResolution::raise());
 
@@ -1027,7 +1053,9 @@ impl ScreenCapture for DxgiCapture {
             let remainder = frames * den % num;
             let sleep_target = group_start
                 + Duration::from_secs(seconds)
-                + Duration::from_nanos((1_000_000_000u64 as u128 * remainder as u128 / num as u128) as u64);
+                + Duration::from_nanos(
+                    (1_000_000_000u64 as u128 * remainder as u128 / num as u128) as u64,
+                );
             let now = Instant::now();
 
             if sleep_target <= now {
@@ -1044,7 +1072,9 @@ impl ScreenCapture for DxgiCapture {
                     timer.sleep_for(sleep_period);
                 } else {
                     // Sunshine's sleep_for logs and returns on an uninitialised timer.
-                    log::error!("Attempting high_precision_timer::sleep_for() with uninitialized timer");
+                    log::error!(
+                        "Attempting high_precision_timer::sleep_for() with uninitialized timer"
+                    );
                 }
                 self.sleep_overshoot_logger.first_point(sleep_target);
                 self.sleep_overshoot_logger.second_point_now_and_log();
@@ -1068,7 +1098,8 @@ impl ScreenCapture for DxgiCapture {
         // backend does (`ScreenCapture::paces_frames`). Sunshine's
         // encoder-side repeat logic does not exist here.
         if matches!(status, Some(Snapshot::Timeout)) || self.frame_pacing_group_start.is_none() {
-            let interval = Duration::from_nanos(1_000_000_000 / self.client_frame_rate.max(1) as u64);
+            let interval =
+                Duration::from_nanos(1_000_000_000 / self.client_frame_rate.max(1) as u64);
             status = Some(self.snapshot(interval.min(Duration::from_millis(200)))?);
             if let Some(Snapshot::Frame(_, timestamp)) = &status {
                 self.frame_pacing_group_start = Some(match timestamp {
@@ -1158,9 +1189,9 @@ struct GdiMonitorInfo {
 }
 
 fn enumerate_gdi_monitors_with_coords() -> Result<Vec<GdiMonitorInfo>, MediaError> {
-    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, MONITORINFOEXW};
-    use windows::Win32::Foundation::{RECT, LPARAM};
     use windows::core::BOOL;
+    use windows::Win32::Foundation::{LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, MONITORINFOEXW};
 
     unsafe extern "system" fn monitor_enum_proc(
         hmonitor: windows::Win32::Graphics::Gdi::HMONITOR,
@@ -1177,12 +1208,17 @@ fn enumerate_gdi_monitors_with_coords() -> Result<Vec<GdiMonitorInfo>, MediaErro
             let y = rect.top;
             let width = (rect.right - rect.left) as u32;
             let height = (rect.bottom - rect.top) as u32;
-            
-            let name_chars: Vec<u16> = info.szDevice.iter().take_while(|&&c| c != 0).copied().collect();
+
+            let name_chars: Vec<u16> = info
+                .szDevice
+                .iter()
+                .take_while(|&&c| c != 0)
+                .copied()
+                .collect();
             let name = String::from_utf16_lossy(&name_chars);
-            
+
             let is_primary = (info.monitorInfo.dwFlags & 1) != 0; // MONITORINFOF_PRIMARY = 1
-            
+
             monitors.push(GdiMonitorInfo {
                 name,
                 x,
@@ -1199,7 +1235,9 @@ fn enumerate_gdi_monitors_with_coords() -> Result<Vec<GdiMonitorInfo>, MediaErro
     unsafe {
         let lparam = LPARAM(&mut monitors as *mut Vec<GdiMonitorInfo> as isize);
         if !EnumDisplayMonitors(None, None, Some(monitor_enum_proc), lparam).as_bool() {
-            return Err(MediaError::CaptureError("EnumDisplayMonitors failed".into()));
+            return Err(MediaError::CaptureError(
+                "EnumDisplayMonitors failed".into(),
+            ));
         }
     }
     Ok(monitors)
@@ -1221,12 +1259,7 @@ pub fn list_gdi_displays() -> Result<Vec<DisplayInfo>, MediaError> {
     Ok(displays)
 }
 
-fn capture_gdi(
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
-) -> Result<(Vec<u8>, u32), MediaError> {
+fn capture_gdi(x: i32, y: i32, width: u32, height: u32) -> Result<(Vec<u8>, u32), MediaError> {
     use windows::Win32::Graphics::Gdi::*;
 
     unsafe {
@@ -1245,7 +1278,9 @@ fn capture_gdi(
         if h_bitmap.is_invalid() {
             let _ = DeleteDC(hdc_mem);
             let _ = ReleaseDC(None, hdc_screen);
-            return Err(MediaError::CaptureError("CreateCompatibleBitmap failed".into()));
+            return Err(MediaError::CaptureError(
+                "CreateCompatibleBitmap failed".into(),
+            ));
         }
 
         let h_old = SelectObject(hdc_mem, h_bitmap.into());
@@ -1398,12 +1433,8 @@ impl ScreenCapture for GdiCapture {
             .as_ref()
             .map_or(0, |t| t.elapsed().as_micros() as u64);
 
-        let (mut data, stride) = capture_gdi(
-            self.x_offset,
-            self.y_offset,
-            self.width,
-            self.height,
-        )?;
+        let (mut data, stride) =
+            capture_gdi(self.x_offset, self.y_offset, self.width, self.height)?;
 
         // Overlay Windows cursor directly on the captured buffer
         if !crate::capture::host_cursor_hidden() {
@@ -1573,7 +1604,10 @@ impl ScreenCapture for WindowsScreenCapture {
 
     async fn next_frame(&mut self) -> Result<CapturedFrame, MediaError> {
         if self.active_is_gdi {
-            if self.promised_pacing.load(std::sync::atomic::Ordering::Relaxed) {
+            if self
+                .promised_pacing
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
                 // Not Sunshine logic: fixed-rate pacing of the GDI fallback
                 // when the pipeline's own ticker has been switched off.
                 let fps = self.config.as_ref().map_or(60, |c| c.fps.max(1));
@@ -1586,13 +1620,14 @@ impl ScreenCapture for WindowsScreenCapture {
             if let Some(gdi) = &mut self.gdi {
                 return gdi.next_frame().await;
             }
-            return Err(MediaError::CaptureError("GDI capture backend not initialized".into()));
+            return Err(MediaError::CaptureError(
+                "GDI capture backend not initialized".into(),
+            ));
         }
 
-        let dxgi = self
-            .dxgi
-            .as_mut()
-            .ok_or_else(|| MediaError::CaptureError("DXGI capture backend not initialized".into()))?;
+        let dxgi = self.dxgi.as_mut().ok_or_else(|| {
+            MediaError::CaptureError("DXGI capture backend not initialized".into())
+        })?;
 
         let frame = dxgi.next_frame().await?;
 
@@ -1606,16 +1641,21 @@ impl ScreenCapture for WindowsScreenCapture {
                     // a game loading is black for a while, and GDI, kept for
                     // the rest of the session, is slow and draws the pointer
                     // into the picture (a second one at the viewer).
-                    if gives_up_on_dxgi(self.black_frame_count, black_for, self.dxgi_showed_picture) {
+                    if gives_up_on_dxgi(self.black_frame_count, black_for, self.dxgi_showed_picture)
+                    {
                         let frames = self.black_frame_count;
                         self.black_frame_count = 0;
                         self.black_since = None;
                         if let (Some(gdi), Some(config)) = (&mut self.gdi, &self.config) {
                             match gdi.start(&self.display_id, config).await {
                                 Ok(()) => {
-                                    let gdi_sees_picture =
-                                        capture_gdi(gdi.x_offset, gdi.y_offset, gdi.width, gdi.height)
-                                            .map_or(false, |(data, _)| !is_buffer_black(&data));
+                                    let gdi_sees_picture = capture_gdi(
+                                        gdi.x_offset,
+                                        gdi.y_offset,
+                                        gdi.width,
+                                        gdi.height,
+                                    )
+                                    .map_or(false, |(data, _)| !is_buffer_black(&data));
                                     if gdi_sees_picture {
                                         log::warn!(
                                             "DXGI capture returned only black frames ({} in {:.1} s) \
@@ -1670,10 +1710,11 @@ impl ScreenCapture for WindowsScreenCapture {
 
     fn paces_frames(&self) -> bool {
         // GDI does not pace; DXGI does.
-        let paces = !self.active_is_gdi
-            && self.dxgi.as_ref().map_or(false, |dxgi| dxgi.paces_frames());
+        let paces =
+            !self.active_is_gdi && self.dxgi.as_ref().map_or(false, |dxgi| dxgi.paces_frames());
         if paces {
-            self.promised_pacing.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.promised_pacing
+                .store(true, std::sync::atomic::Ordering::Relaxed);
         }
         paces
     }
@@ -1715,12 +1756,12 @@ unsafe fn draw_cursor_onto_buffer(
     x_offset: i32,
     y_offset: i32,
 ) {
+    use windows::Win32::Graphics::Gdi::{
+        DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetCursorInfo, GetIconInfo, CURSORINFO, CURSOR_SHOWING, ICONINFO,
-    };
-    use windows::Win32::Graphics::Gdi::{
-        GetDIBits, GetDC, ReleaseDC, DeleteObject, BITMAPINFO, BITMAPINFOHEADER,
-        DIB_RGB_COLORS, HGDIOBJ, BITMAP, GetObjectW, BI_RGB,
     };
 
     let mut cursor_info = CURSORINFO {
@@ -1732,7 +1773,12 @@ unsafe fn draw_cursor_onto_buffer(
         if (cursor_info.flags.0 & CURSOR_SHOWING.0) != 0 {
             let h_cursor = cursor_info.hCursor;
             let mut icon_info = ICONINFO::default();
-            if GetIconInfo(windows::Win32::UI::WindowsAndMessaging::HICON(h_cursor.0), &mut icon_info).is_ok() {
+            if GetIconInfo(
+                windows::Win32::UI::WindowsAndMessaging::HICON(h_cursor.0),
+                &mut icon_info,
+            )
+            .is_ok()
+            {
                 let x_hotspot = icon_info.xHotspot as i32;
                 let y_hotspot = icon_info.yHotspot as i32;
                 let mut has_color = false;
@@ -1754,7 +1800,11 @@ unsafe fn draw_cursor_onto_buffer(
 
                 if get_obj_res > 0 {
                     let width = bmp.bmWidth;
-                    let height = if has_color { bmp.bmHeight } else { bmp.bmHeight / 2 };
+                    let height = if has_color {
+                        bmp.bmHeight
+                    } else {
+                        bmp.bmHeight / 2
+                    };
 
                     let mut color_buffer = vec![0u8; (width * height * 4) as usize];
                     let mut mask_buffer = vec![0u8; (width * height * 2 * 4) as usize];
@@ -1889,9 +1939,17 @@ unsafe fn draw_cursor_onto_buffer(
                                     let dst_g = frame_buffer[bgra_idx + 1] as u32;
                                     let dst_r = frame_buffer[bgra_idx + 2] as u32;
 
-                                    frame_buffer[bgra_idx] = ((blue as u32 * alpha as u32 + dst_b * (255 - alpha as u32)) / 255) as u8;
-                                    frame_buffer[bgra_idx + 1] = ((green as u32 * alpha as u32 + dst_g * (255 - alpha as u32)) / 255) as u8;
-                                    frame_buffer[bgra_idx + 2] = ((red as u32 * alpha as u32 + dst_r * (255 - alpha as u32)) / 255) as u8;
+                                    frame_buffer[bgra_idx] = ((blue as u32 * alpha as u32
+                                        + dst_b * (255 - alpha as u32))
+                                        / 255)
+                                        as u8;
+                                    frame_buffer[bgra_idx + 1] = ((green as u32 * alpha as u32
+                                        + dst_g * (255 - alpha as u32))
+                                        / 255)
+                                        as u8;
+                                    frame_buffer[bgra_idx + 2] =
+                                        ((red as u32 * alpha as u32 + dst_r * (255 - alpha as u32))
+                                            / 255) as u8;
                                 }
                             }
                         }

@@ -61,19 +61,19 @@
 //! | Windows  | DXGI Desktop Dup      | NVENC, AMF, QSV          |
 //! | macOS    | ScreenCaptureKit      | VideoToolbox             |
 
-pub mod capture;
-pub mod encode;
 pub mod audio;
+pub mod capture;
+pub mod colorspace;
 pub mod cursor;
+pub mod encode;
 pub mod error;
-pub mod pipeline;
-pub mod types;
 pub mod input;
 #[cfg(target_os = "macos")]
 mod input_macos;
 #[cfg(target_os = "macos")]
 pub mod macos_permissions;
-pub mod colorspace;
+pub mod pipeline;
+pub mod types;
 
 // The static FFmpeg of the macOS build (VideoToolbox encoders) needs these
 // frameworks; ffmpeg-sys links its libraries without them when FFMPEG_DIR
@@ -94,9 +94,9 @@ pub(crate) mod win_timer;
 
 // Re-export primary public API for convenience.
 pub use error::MediaError;
+pub use input::InputInjector;
 pub use pipeline::{MediaEvent, MediaPipeline, PipelineCommand};
 pub use types::*;
-pub use input::InputInjector;
 
 #[cfg(target_os = "linux")]
 pub static X11_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());

@@ -119,10 +119,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         if arg != "--at" {
             continue;
         }
-        let Some((at, what)) = args.get(i + 1).and_then(|v| v.split_once(':')) else { continue };
-        let (Ok(at), Some((name, Ok(value)))) =
-            (at.parse::<f64>(), what.split_once('=').map(|(n, v)| (n, v.parse::<u32>())))
-        else {
+        let Some((at, what)) = args.get(i + 1).and_then(|v| v.split_once(':')) else {
+            continue;
+        };
+        let (Ok(at), Some((name, Ok(value)))) = (
+            at.parse::<f64>(),
+            what.split_once('=').map(|(n, v)| (n, v.parse::<u32>())),
+        ) else {
             continue;
         };
         let command = match name {

@@ -449,11 +449,17 @@ impl DrmCapture {
         // Only single-plane framebuffers can be described downstream; layouts
         // with auxiliary planes (e.g. AMD DCC metadata) would encode garbage.
         if fb2.pitches[1] != 0 || fb2.handles[1] != 0 {
-            let mut close = DrmGemClose { handle: fb2.handles[0], pad: 0 };
+            let mut close = DrmGemClose {
+                handle: fb2.handles[0],
+                pad: 0,
+            };
             // SAFETY: closing the GEM handle we just received.
             unsafe { libc::ioctl(drm_fd, DRM_IOCTL_GEM_CLOSE, &mut close) };
             if fb2.handles[1] != 0 && fb2.handles[1] != fb2.handles[0] {
-                let mut close = DrmGemClose { handle: fb2.handles[1], pad: 0 };
+                let mut close = DrmGemClose {
+                    handle: fb2.handles[1],
+                    pad: 0,
+                };
                 // SAFETY: as above, for the auxiliary plane handle.
                 unsafe { libc::ioctl(drm_fd, DRM_IOCTL_GEM_CLOSE, &mut close) };
             }

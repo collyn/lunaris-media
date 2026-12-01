@@ -55,16 +55,29 @@ impl Stat {
 }
 
 fn main() {
-    let secs: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(3);
+    let secs: u64 = std::env::args()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(3);
     let root = unsafe { libc::geteuid() } == 0;
     println!("root: {}", root);
     for path in kms::card_paths(Path::new("/dev/dri")) {
-        let Ok(card) = Card::open(&path) else { continue };
-        let Ok(displays) = kms::card_displays(&card) else { continue };
+        let Ok(card) = Card::open(&path) else {
+            continue;
+        };
+        let Ok(displays) = kms::card_displays(&card) else {
+            continue;
+        };
         for d in displays {
             println!("== {} {} crtc {} ({} s)", d.card, d.name, d.crtc_id, secs);
-            let (mut crtc, mut active, mut cursor, mut export, mut read_cur, mut grab) =
-                (Stat::default(), Stat::default(), Stat::default(), Stat::default(), Stat::default(), Stat::default());
+            let (mut crtc, mut active, mut cursor, mut export, mut read_cur, mut grab) = (
+                Stat::default(),
+                Stat::default(),
+                Stat::default(),
+                Stat::default(),
+                Stat::default(),
+                Stat::default(),
+            );
             let mut fbs = std::collections::HashSet::new();
             let mut cursor_seen = 0u32;
             let end = Instant::now() + Duration::from_secs(secs);
@@ -92,7 +105,11 @@ fn main() {
             export.line("export_fb");
             read_cur.line("read_cursor");
             grab.line("grab()");
-            println!("   distinct fb ids {}; cursor on this display in {} samples", fbs.len(), cursor_seen);
+            println!(
+                "   distinct fb ids {}; cursor on this display in {} samples",
+                fbs.len(),
+                cursor_seen
+            );
         }
     }
 }

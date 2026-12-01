@@ -41,24 +41,22 @@ use crate::encode::sunshine_tables;
 const SWS_FAST_BILINEAR: libc::c_int = ffi::SwsFlags::SWS_FAST_BILINEAR as libc::c_int;
 
 #[cfg(target_os = "windows")]
+use windows::core::Interface;
+#[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Direct3D11::{
-    ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, ID3D11Resource,
-    ID3D11VideoDevice, ID3D11VideoContext, ID3D11VideoProcessor,
-    ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView,
-    ID3D11VideoProcessorOutputView, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
-    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
-    D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_FRAME_FORMAT,
-    D3D11_VIDEO_USAGE, D3D11_VPIV_DIMENSION, D3D11_VPOV_DIMENSION,
-    D3D11_TEX2D_VPIV, D3D11_TEX2D_VPOV, D3D11_TEX2D_ARRAY_VPOV,
-    D3D11_VIDEO_USAGE_PLAYBACK_NORMAL, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
-    D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D,
-    D3D11_VPOV_DIMENSION_TEXTURE2DARRAY,
-    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0,
+    ID3D11Device, ID3D11DeviceContext, ID3D11Resource, ID3D11Texture2D, ID3D11VideoContext,
+    ID3D11VideoDevice, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
+    ID3D11VideoProcessorInputView, ID3D11VideoProcessorOutputView, D3D11_TEX2D_ARRAY_VPOV,
+    D3D11_TEX2D_VPIV, D3D11_TEX2D_VPOV, D3D11_VIDEO_FRAME_FORMAT,
+    D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0,
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0,
+    D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
+    D3D11_VPIV_DIMENSION, D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION,
+    D3D11_VPOV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2DARRAY,
 };
 #[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Dxgi::Common::DXGI_RATIONAL;
-#[cfg(target_os = "windows")]
-use windows::core::Interface;
 
 #[cfg(not(target_os = "windows"))]
 const SWS_FAST_BILINEAR: libc::c_int = 1; // SWS_FAST_BILINEAR = 1 in all FFmpeg versions
@@ -125,12 +123,17 @@ fn get_cuda_copier() -> Option<&'static CudaCopier> {
                 return None;
             }
             let sym_memcpy = libc::dlsym(lib, b"cuMemcpyDtoD_v2\0".as_ptr() as *const libc::c_char);
-            let sym_memcpy_dtoh = libc::dlsym(lib, b"cuMemcpyDtoH_v2\0".as_ptr() as *const libc::c_char);
+            let sym_memcpy_dtoh =
+                libc::dlsym(lib, b"cuMemcpyDtoH_v2\0".as_ptr() as *const libc::c_char);
             let sym_set_cur =
                 libc::dlsym(lib, b"cuCtxSetCurrent\0".as_ptr() as *const libc::c_char);
             let sym_get_cur =
                 libc::dlsym(lib, b"cuCtxGetCurrent\0".as_ptr() as *const libc::c_char);
-            if sym_memcpy.is_null() || sym_memcpy_dtoh.is_null() || sym_set_cur.is_null() || sym_get_cur.is_null() {
+            if sym_memcpy.is_null()
+                || sym_memcpy_dtoh.is_null()
+                || sym_set_cur.is_null()
+                || sym_get_cur.is_null()
+            {
                 libc::dlclose(lib);
                 return None;
             }
@@ -631,26 +634,26 @@ impl FfmpegEncoder {
         Err(MediaError::NoEncoderAvailable)
     }
 
-#[cfg(target_os = "windows")]
-fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
-    use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-    use windows::core::Interface;
-    use windows::Win32::Graphics::Direct3D11::ID3D11Device;
+    #[cfg(target_os = "windows")]
+    fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
+        use windows::core::Interface;
+        use windows::Win32::Graphics::Direct3D11::ID3D11Device;
+        use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 
-    unsafe {
-        let device_raw = device_ptr as *mut std::ffi::c_void;
-        let device = std::mem::ManuallyDrop::new(ID3D11Device::from_raw(device_raw));
-        let dxgi_device: Result<IDXGIDevice, _> = (*device).cast();
-        if let Ok(dxgi_dev) = dxgi_device {
-            if let Ok(adapter) = dxgi_dev.GetAdapter() {
-                if let Ok(desc) = adapter.GetDesc() {
-                    return Some(desc.VendorId);
+        unsafe {
+            let device_raw = device_ptr as *mut std::ffi::c_void;
+            let device = std::mem::ManuallyDrop::new(ID3D11Device::from_raw(device_raw));
+            let dxgi_device: Result<IDXGIDevice, _> = (*device).cast();
+            if let Ok(dxgi_dev) = dxgi_device {
+                if let Ok(adapter) = dxgi_dev.GetAdapter() {
+                    if let Ok(desc) = adapter.GetDesc() {
+                        return Some(desc.VendorId);
+                    }
                 }
             }
         }
+        None
     }
-    None
-}
 
     /// Returns all available encoder candidates in priority order.
     /// Used by `initialize()` to try each one until one succeeds at `avcodec_open2`.
@@ -797,7 +800,9 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
             for (key, value) in [("profile", "high444p"), ("rgb_mode", "yuv444")] {
                 let ckey = CString::new(key).unwrap();
                 let cval = CString::new(value).unwrap();
-                let ret = unsafe { ffi::av_opt_set((*codec_ctx).priv_data, ckey.as_ptr(), cval.as_ptr(), 0) };
+                let ret = unsafe {
+                    ffi::av_opt_set((*codec_ctx).priv_data, ckey.as_ptr(), cval.as_ptr(), 0)
+                };
                 if ret < 0 {
                     log::warn!("YUV 4:4:4: av_opt_set({}, {}) failed: {}", key, value, ret);
                 }
@@ -834,11 +839,16 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
     ///   has no encoder name (video.cpp:1188-1194), so software AV1 keeps the
     ///   Lunaris code path (libsvtav1 / libaom).
     /// * Everything else (VAAPI, QSV, VideoToolbox) keeps the Lunaris code path.
-    fn sunshine_def(hw_type: HwAccelType, codec: VideoCodec) -> Option<&'static sunshine_tables::EncoderDef> {
+    fn sunshine_def(
+        hw_type: HwAccelType,
+        codec: VideoCodec,
+    ) -> Option<&'static sunshine_tables::EncoderDef> {
         match (hw_type, codec) {
             (HwAccelType::Amf, _) => Some(&sunshine_tables::AMDVCE),
             (HwAccelType::Nvenc, _) => Some(&sunshine_tables::NVENC),
-            (HwAccelType::Software, VideoCodec::H264 | VideoCodec::H265) => Some(&sunshine_tables::SOFTWARE),
+            (HwAccelType::Software, VideoCodec::H264 | VideoCodec::H265) => {
+                Some(&sunshine_tables::SOFTWARE)
+            }
             _ => None,
         }
     }
@@ -867,9 +877,15 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
     /// `nv::profile_h264_e`, video.cpp:104-109, has no baseline entry, its
     /// `high` = 2 and `high_444p` = 3 are the same numbering). 4:4:4 keeps
     /// Sunshine's rules untouched.
-    fn sunshine_h264_cbp_overrides(def: &sunshine_tables::EncoderDef, config: &EncoderConfig) -> H264CbpOverrides {
+    fn sunshine_h264_cbp_overrides(
+        def: &sunshine_tables::EncoderDef,
+        config: &EncoderConfig,
+    ) -> H264CbpOverrides {
         if config.codec != VideoCodec::H264 || config.yuv444 {
-            return H264CbpOverrides { profile: None, options: Vec::new() };
+            return H264CbpOverrides {
+                profile: None,
+                options: Vec::new(),
+            };
         }
         let options = if def.name == sunshine_tables::NVENC.name {
             // NV_ENC_H264_ENTROPY_CODING_MODE_CAVLC = 2; NV_ENC_H264_PROFILE_BASELINE = 0.
@@ -888,7 +904,11 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
     /// Sunshine table (see [`Self::sunshine_def`]), steps before the options. The fields
     /// that Lunaris sets elsewhere (size, time base, colour tags, pixel format,
     /// hw contexts) are not touched.
-    fn apply_sunshine_context(codec_ctx: *mut ffi::AVCodecContext, config: &EncoderConfig, def: &sunshine_tables::EncoderDef) {
+    fn apply_sunshine_context(
+        codec_ctx: *mut ffi::AVCodecContext,
+        config: &EncoderConfig,
+        def: &sunshine_tables::EncoderDef,
+    ) {
         use sunshine_tables as st;
         let params = Self::sunshine_session_params(config);
         let amd_coder = Self::sunshine_default_amd_coder();
@@ -907,8 +927,12 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
                     amd_coder,
                 )
             }) {
-                st::Profile::H264High444Predictive => (*codec_ctx).profile = ffi::AV_PROFILE_H264_HIGH_444_PREDICTIVE,
-                st::Profile::H264ConstrainedBaseline => (*codec_ctx).profile = ffi::AV_PROFILE_H264_CONSTRAINED_BASELINE,
+                st::Profile::H264High444Predictive => {
+                    (*codec_ctx).profile = ffi::AV_PROFILE_H264_HIGH_444_PREDICTIVE
+                }
+                st::Profile::H264ConstrainedBaseline => {
+                    (*codec_ctx).profile = ffi::AV_PROFILE_H264_CONSTRAINED_BASELINE
+                }
                 st::Profile::H264High => (*codec_ctx).profile = ffi::AV_PROFILE_H264_HIGH,
                 st::Profile::HevcRext => (*codec_ctx).profile = ffi::AV_PROFILE_HEVC_REXT,
                 st::Profile::HevcMain10 => (*codec_ctx).profile = ffi::AV_PROFILE_HEVC_MAIN_10,
@@ -946,7 +970,12 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
             }
 
             // video.cpp:2178-2193 (hardware branch of the slices, then thread setup).
-            let sl = st::slices(def.flags, def.is_hardware(), params.slices_per_frame, st::DEFAULT_MIN_THREADS);
+            let sl = st::slices(
+                def.flags,
+                def.is_hardware(),
+                params.slices_per_frame,
+                st::DEFAULT_MIN_THREADS,
+            );
             (*codec_ctx).slices = sl.slices;
             if sl.thread_type_slice {
                 (*codec_ctx).thread_type = ffi::FF_THREAD_SLICE;
@@ -999,9 +1028,15 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
             let ckey = CString::new(name).unwrap();
             let cval = CString::new(value.clone()).unwrap();
             // SAFETY: codec_ctx is valid and not yet opened.
-            let ret = unsafe { ffi::av_opt_set((*codec_ctx).priv_data, ckey.as_ptr(), cval.as_ptr(), 0) };
+            let ret =
+                unsafe { ffi::av_opt_set((*codec_ctx).priv_data, ckey.as_ptr(), cval.as_ptr(), 0) };
             if ret < 0 {
-                log::warn!("av_opt_set({}, {}) failed: {} (non-fatal)", name, value, ret);
+                log::warn!(
+                    "av_opt_set({}, {}) failed: {} (non-fatal)",
+                    name,
+                    value,
+                    ret
+                );
             } else {
                 log::debug!("av_opt_set({}, {})", name, value);
             }
@@ -1196,7 +1231,8 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
             };
 
             if codec_needs_parameter_sets(codec) && !starts_with_annexb(&data) {
-                if let Some(annexb) = length_prefixed_packet_to_annexb(&data, self.nal_length_size) {
+                if let Some(annexb) = length_prefixed_packet_to_annexb(&data, self.nal_length_size)
+                {
                     log::debug!(
                         "Converted {} length-prefixed packet to Annex-B ({} -> {} bytes)",
                         codec,
@@ -1223,12 +1259,17 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
                 // Diagnostic: log first 16 bytes of raw encoder output to confirm Annex-B vs AVCC.
                 // Annex-B: starts with 00 00 00 01 or 00 00 01 (start code)
                 // AVCC: starts with 4-byte big-endian NAL length
-                let raw_prefix: Vec<String> = data.iter().take(16).map(|b| format!("{:02x}", b)).collect();
+                let raw_prefix: Vec<String> =
+                    data.iter().take(16).map(|b| format!("{:02x}", b)).collect();
                 log::debug!(
                     "IDR frame from encoder: {} bytes, first 16 bytes: [{}] ({})",
                     data.len(),
                     raw_prefix.join(" "),
-                    if data.len() >= 4 && data[0] == 0 && data[1] == 0 && ((data[2] == 0 && data[3] == 1) || data[2] == 1) {
+                    if data.len() >= 4
+                        && data[0] == 0
+                        && data[1] == 0
+                        && ((data[2] == 0 && data[3] == 1) || data[2] == 1)
+                    {
                         "Annex-B ✓"
                     } else {
                         "NOT Annex-B! (AVCC?)"
@@ -1242,7 +1283,10 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
                 if self.sps_pps_cache.is_none() && already_has_headers {
                     let extracted = extract_sps_pps(&data[..slice_offset], codec);
                     if !extracted.is_empty() {
-                        log::debug!("Dynamically cached SPS/PPS/VPS headers from first keyframe: {} bytes", extracted.len());
+                        log::debug!(
+                            "Dynamically cached SPS/PPS/VPS headers from first keyframe: {} bytes",
+                            extracted.len()
+                        );
                         self.sps_pps_cache = Some(extracted);
                     }
                 }
@@ -1253,7 +1297,11 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
                         combined.extend_from_slice(&data[..slice_offset]);
                         combined.extend_from_slice(headers);
                         combined.extend_from_slice(&data[slice_offset..]);
-                        log::debug!("IDR combined with SPS/PPS at offset {}: {} bytes total", slice_offset, combined.len());
+                        log::debug!(
+                            "IDR combined with SPS/PPS at offset {}: {} bytes total",
+                            slice_offset,
+                            combined.len()
+                        );
                         combined
                     } else {
                         data
@@ -1303,16 +1351,33 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
         vaapi_cqp: Option<u32>,
     ) -> Result<(), MediaError> {
         let mut open_failed = false;
-        let result =
-            self.try_initialize_encoder_once(config, encoder_name, hw_type, vaapi_cqp, false, &mut open_failed);
+        let result = self.try_initialize_encoder_once(
+            config,
+            encoder_name,
+            hw_type,
+            vaapi_cqp,
+            false,
+            &mut open_failed,
+        );
         // Port of the retry of make_avcodec_encode_session (Sunshine
         // video.cpp:2052, 2283-2297): when `avcodec_open2` fails and the
         // codec has fallback options, everything is built again (a fresh
         // AVCodecContext) and opened once more with the fallback options.
-        if result.is_err() && open_failed && hw_type == HwAccelType::VideoToolbox && config.low_latency {
+        if result.is_err()
+            && open_failed
+            && hw_type == HwAccelType::VideoToolbox
+            && config.low_latency
+        {
             log::info!("Retrying VideoToolbox without low-latency rate control (not on this GPU)");
             let mut open_failed = false;
-            return self.try_initialize_encoder_once(config, encoder_name, hw_type, vaapi_cqp, true, &mut open_failed);
+            return self.try_initialize_encoder_once(
+                config,
+                encoder_name,
+                hw_type,
+                vaapi_cqp,
+                true,
+                &mut open_failed,
+            );
         }
         let def = Self::sunshine_def(hw_type, config.codec);
         if let (true, true, Some(def)) = (result.is_err(), open_failed, def) {
@@ -1381,9 +1446,8 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
             if config.codec == VideoCodec::AV1 && encoder_name == "libsvtav1" {
                 // SVT-AV1 2.x only accepts a max bitrate in CRF mode.
                 (*codec_ctx).rc_max_rate = 0;
-                (*codec_ctx).rc_buffer_size = bitrate
-                    .saturating_mul(2)
-                    .min(libc::c_int::MAX as i64) as libc::c_int;
+                (*codec_ctx).rc_buffer_size =
+                    bitrate.saturating_mul(2).min(libc::c_int::MAX as i64) as libc::c_int;
             }
             (*codec_ctx).width = config.width as libc::c_int;
             (*codec_ctx).height = config.height as libc::c_int;
@@ -1407,40 +1471,49 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
             };
             let software_av1 = config.codec == VideoCodec::AV1 && hw_type == HwAccelType::Software;
             if sunshine_def.is_none() {
-                (*codec_ctx).gop_size = if config.keyframe_interval == super::KEYFRAME_INTERVAL_ON_DEMAND
+                (*codec_ctx).gop_size = if config.keyframe_interval
+                    == super::KEYFRAME_INTERVAL_ON_DEMAND
                     && !software_av1
                 {
                     // No periodic IDR: keyframes only when requested (PLI/new
                     // client). Periodic IDRs under a small VBV are heavily
                     // compressed and show up as a visible blur "pulse".
                     libc::c_int::MAX
-                } else if config.keyframe_interval > 0 && config.keyframe_interval != super::KEYFRAME_INTERVAL_ON_DEMAND {
+                } else if config.keyframe_interval > 0
+                    && config.keyframe_interval != super::KEYFRAME_INTERVAL_ON_DEMAND
+                {
                     config.keyframe_interval as libc::c_int
                 } else if software_av1 {
                     config.fps.max(1) as libc::c_int
                 } else {
                     (config.fps * 5) as libc::c_int // 5 seconds GOP (allows dynamic keyframe insertion on HW encoders)
                 };
-                (*codec_ctx).keyint_min = if config.codec == VideoCodec::AV1 && hw_type == HwAccelType::Software {
-                    config.fps.max(1) as libc::c_int
-                } else {
-                    0
-                };
+                (*codec_ctx).keyint_min =
+                    if config.codec == VideoCodec::AV1 && hw_type == HwAccelType::Software {
+                        config.fps.max(1) as libc::c_int
+                    } else {
+                        0
+                    };
                 (*codec_ctx).max_b_frames = 0;
-                (*codec_ctx).thread_count = if config.codec == VideoCodec::AV1 && hw_type == HwAccelType::Software {
-                    software_av1_threads() as libc::c_int
-                } else {
-                    1
-                };
+                (*codec_ctx).thread_count =
+                    if config.codec == VideoCodec::AV1 && hw_type == HwAccelType::Software {
+                        software_av1_threads() as libc::c_int
+                    } else {
+                        1
+                    };
 
                 // Lunaris level (the Sunshine tables set none).
                 if config.codec == VideoCodec::H264 {
                     // 4:4:4 is negotiated as profile-level-id=f4002a (Level 4.2).
                     (*codec_ctx).level = if config.yuv444 { 42 } else { 31 }; // 4:2:0: SDP 42001f (Level 3.1)
-            }
+                }
             }
 
-            let is_d3d11 = if cfg!(target_os = "windows") && config.d3d11_device.is_some() && config.d3d11_context.is_some() && matches!(hw_type, HwAccelType::Amf | HwAccelType::Nvenc) {
+            let is_d3d11 = if cfg!(target_os = "windows")
+                && config.d3d11_device.is_some()
+                && config.d3d11_context.is_some()
+                && matches!(hw_type, HwAccelType::Amf | HwAccelType::Nvenc)
+            {
                 true
             } else {
                 false
@@ -1485,7 +1558,11 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
         let mut hw_device_ctx: *mut ffi::AVBufferRef = ptr::null_mut();
         let mut hw_frames_ctx: *mut ffi::AVBufferRef = ptr::null_mut();
 
-        let is_d3d11 = if cfg!(target_os = "windows") && config.d3d11_device.is_some() && config.d3d11_context.is_some() && matches!(hw_type, HwAccelType::Amf | HwAccelType::Nvenc) {
+        let is_d3d11 = if cfg!(target_os = "windows")
+            && config.d3d11_device.is_some()
+            && config.d3d11_context.is_some()
+            && matches!(hw_type, HwAccelType::Amf | HwAccelType::Nvenc)
+        {
             true
         } else {
             false
@@ -1499,17 +1576,23 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
             let ret = if is_d3d11 {
                 #[cfg(target_os = "windows")]
                 {
-                    hw_device_ctx = unsafe { ffi::av_hwdevice_ctx_alloc(ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA) };
+                    hw_device_ctx = unsafe {
+                        ffi::av_hwdevice_ctx_alloc(ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA)
+                    };
                     if hw_device_ctx.is_null() {
                         -1
                     } else {
                         unsafe {
                             let device_raw = config.d3d11_device.unwrap() as *mut std::ffi::c_void;
-                            let context_raw = config.d3d11_context.unwrap() as *mut std::ffi::c_void;
+                            let context_raw =
+                                config.d3d11_context.unwrap() as *mut std::ffi::c_void;
 
                             // Increment refcount so FFmpeg's internal release doesn't destroy our shared context
-                            let device_owned = std::mem::ManuallyDrop::new(ID3D11Device::from_raw(device_raw));
-                            let context_owned = std::mem::ManuallyDrop::new(ID3D11DeviceContext::from_raw(context_raw));
+                            let device_owned =
+                                std::mem::ManuallyDrop::new(ID3D11Device::from_raw(device_raw));
+                            let context_owned = std::mem::ManuallyDrop::new(
+                                ID3D11DeviceContext::from_raw(context_raw),
+                            );
 
                             let device_clone = (*device_owned).clone();
                             let context_clone = (*context_owned).clone();
@@ -1517,7 +1600,8 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
                             let device_ctx = (*hw_device_ctx).data as *mut ffi::AVHWDeviceContext;
                             let d3d11_ctx = (*device_ctx).hwctx as *mut AVD3D11VADeviceContext;
                             (*d3d11_ctx).device = device_clone.as_raw() as *mut std::ffi::c_void;
-                            (*d3d11_ctx).device_context = context_clone.as_raw() as *mut std::ffi::c_void;
+                            (*d3d11_ctx).device_context =
+                                context_clone.as_raw() as *mut std::ffi::c_void;
 
                             std::mem::forget(device_clone);
                             std::mem::forget(context_clone);
@@ -1531,26 +1615,29 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
                     -1
                 }
             } else {
-                let (device_type, device_path): (ffi::AVHWDeviceType, Option<CString>) = match hw_type {
-                    HwAccelType::Vaapi => {
-                        // Encode on the GPU that drives the displays so that
-                        // captured DMA-BUFs can be imported without a copy
-                        // (renderD128 is often an unrelated iGPU).
-                        #[cfg(target_os = "linux")]
-                        let node = crate::capture::dmabuf_caps::display_render_node()
-                            .unwrap_or_else(|| "/dev/dri/renderD128".to_string());
-                        #[cfg(not(target_os = "linux"))]
-                        let node = "/dev/dri/renderD128".to_string();
-                        log::info!("VAAPI device: {}", node);
-                        (
-                            ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
-                            Some(CString::new(node).unwrap()),
-                        )
-                    }
-                    HwAccelType::Nvenc => (ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_CUDA, None),
-                    HwAccelType::VideoToolbox => (ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VIDEOTOOLBOX, None),
-                    _ => (ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_NONE, None),
-                };
+                let (device_type, device_path): (ffi::AVHWDeviceType, Option<CString>) =
+                    match hw_type {
+                        HwAccelType::Vaapi => {
+                            // Encode on the GPU that drives the displays so that
+                            // captured DMA-BUFs can be imported without a copy
+                            // (renderD128 is often an unrelated iGPU).
+                            #[cfg(target_os = "linux")]
+                            let node = crate::capture::dmabuf_caps::display_render_node()
+                                .unwrap_or_else(|| "/dev/dri/renderD128".to_string());
+                            #[cfg(not(target_os = "linux"))]
+                            let node = "/dev/dri/renderD128".to_string();
+                            log::info!("VAAPI device: {}", node);
+                            (
+                                ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
+                                Some(CString::new(node).unwrap()),
+                            )
+                        }
+                        HwAccelType::Nvenc => (ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_CUDA, None),
+                        HwAccelType::VideoToolbox => {
+                            (ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VIDEOTOOLBOX, None)
+                        }
+                        _ => (ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_NONE, None),
+                    };
 
                 let device_ptr = device_path
                     .as_ref()
@@ -1683,7 +1770,14 @@ fn get_d3d11_vendor_id(device_ptr: usize) -> Option<u32> {
         if let Some(def) = sunshine_def {
             Self::apply_sunshine_options(codec_ctx, config, def, retry);
         } else {
-            Self::set_encoder_options(codec_ctx, encoder_name, hw_type, config.codec, config.low_latency, vaapi_cqp);
+            Self::set_encoder_options(
+                codec_ctx,
+                encoder_name,
+                hw_type,
+                config.codec,
+                config.low_latency,
+                vaapi_cqp,
+            );
         }
         // Software 4:4:4 comes from its table (ctx->profile); NVENC needs the
         // options of its BGRA input path, see apply_yuv444_options.
@@ -1855,7 +1949,10 @@ fn av_color_trc(code: u8) -> ffi::AVColorTransferCharacteristic {
         14 => ffi::AVColorTransferCharacteristic::AVCOL_TRC_BT2020_10,
         16 => ffi::AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084,
         _ => {
-            debug_assert!(false, "unexpected transfer characteristics code point {code}");
+            debug_assert!(
+                false,
+                "unexpected transfer characteristics code point {code}"
+            );
             ffi::AVColorTransferCharacteristic::AVCOL_TRC_UNSPECIFIED
         }
     }
@@ -1950,27 +2047,39 @@ fn h264_avcc_extradata_to_annexb(extra: &[u8]) -> Vec<u8> {
     let annexb_start_code = &[0u8, 0, 0, 1];
     let mut pos = 5;
 
-    if pos >= extra.len() { return out; }
+    if pos >= extra.len() {
+        return out;
+    }
     let num_sps = (extra[pos] & 0x1F) as usize;
     pos += 1;
     for _ in 0..num_sps {
-        if pos + 2 > extra.len() { break; }
+        if pos + 2 > extra.len() {
+            break;
+        }
         let len = u16::from_be_bytes([extra[pos], extra[pos + 1]]) as usize;
         pos += 2;
-        if pos + len > extra.len() { break; }
+        if pos + len > extra.len() {
+            break;
+        }
         out.extend_from_slice(annexb_start_code);
         out.extend_from_slice(&extra[pos..pos + len]);
         pos += len;
     }
 
-    if pos >= extra.len() { return out; }
+    if pos >= extra.len() {
+        return out;
+    }
     let num_pps = extra[pos] as usize;
     pos += 1;
     for _ in 0..num_pps {
-        if pos + 2 > extra.len() { break; }
+        if pos + 2 > extra.len() {
+            break;
+        }
         let len = u16::from_be_bytes([extra[pos], extra[pos + 1]]) as usize;
         pos += 2;
-        if pos + len > extra.len() { break; }
+        if pos + len > extra.len() {
+            break;
+        }
         out.extend_from_slice(annexb_start_code);
         out.extend_from_slice(&extra[pos..pos + len]);
         pos += len;
@@ -2004,17 +2113,23 @@ fn h265_hvcc_extradata_to_annexb(extra: &[u8]) -> Vec<u8> {
     let mut pos = 23;
 
     for _ in 0..num_arrays {
-        if pos + 3 > extra.len() { break; }
+        if pos + 3 > extra.len() {
+            break;
+        }
         let nal_unit_type = extra[pos] & 0x3F;
         pos += 1;
         let num_nalus = u16::from_be_bytes([extra[pos], extra[pos + 1]]) as usize;
         pos += 2;
 
         for _ in 0..num_nalus {
-            if pos + 2 > extra.len() { break; }
+            if pos + 2 > extra.len() {
+                break;
+            }
             let len = u16::from_be_bytes([extra[pos], extra[pos + 1]]) as usize;
             pos += 2;
-            if pos + len > extra.len() { break; }
+            if pos + len > extra.len() {
+                break;
+            }
             if matches!(nal_unit_type, 32 | 33 | 34) {
                 out.extend_from_slice(annexb_start_code);
                 out.extend_from_slice(&extra[pos..pos + len]);
@@ -2036,8 +2151,12 @@ fn nal_length_size_from_extradata(extra: &[u8], codec: VideoCodec) -> Option<usi
         return None;
     }
     match codec {
-        VideoCodec::H264 if extra.len() >= 5 && extra[0] == 1 => Some(((extra[4] & 0x03) + 1) as usize),
-        VideoCodec::H265 if extra.len() >= 22 && extra[0] == 1 => Some(((extra[21] & 0x03) + 1) as usize),
+        VideoCodec::H264 if extra.len() >= 5 && extra[0] == 1 => {
+            Some(((extra[4] & 0x03) + 1) as usize)
+        }
+        VideoCodec::H265 if extra.len() >= 22 && extra[0] == 1 => {
+            Some(((extra[21] & 0x03) + 1) as usize)
+        }
         _ => None,
     }
 }
@@ -2110,7 +2229,12 @@ fn find_annexb_headers(data: &[u8], codec: VideoCodec) -> Option<usize> {
         let mut start_code_len = 0;
         if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
             start_code_len = 3;
-        } else if i + 4 <= data.len() && data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 0 && data[i + 3] == 1 {
+        } else if i + 4 <= data.len()
+            && data[i] == 0
+            && data[i + 1] == 0
+            && data[i + 2] == 0
+            && data[i + 3] == 1
+        {
             start_code_len = 4;
         }
 
@@ -2155,7 +2279,12 @@ fn has_sps_pps(data: &[u8], codec: VideoCodec) -> bool {
         let mut start_code_len = 0;
         if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
             start_code_len = 3;
-        } else if i + 4 <= data.len() && data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 0 && data[i + 3] == 1 {
+        } else if i + 4 <= data.len()
+            && data[i] == 0
+            && data[i + 1] == 0
+            && data[i + 2] == 0
+            && data[i + 3] == 1
+        {
             start_code_len = 4;
         }
 
@@ -2198,7 +2327,12 @@ fn extract_sps_pps(data: &[u8], codec: VideoCodec) -> Vec<u8> {
         let mut start_code_len = 0;
         if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
             start_code_len = 3;
-        } else if i + 4 <= data.len() && data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 0 && data[i + 3] == 1 {
+        } else if i + 4 <= data.len()
+            && data[i] == 0
+            && data[i + 1] == 0
+            && data[i + 2] == 0
+            && data[i + 3] == 1
+        {
             start_code_len = 4;
         }
 
@@ -2207,7 +2341,12 @@ fn extract_sps_pps(data: &[u8], codec: VideoCodec) -> Vec<u8> {
             let mut nalu_end = data.len();
             let mut next_i = nalu_start;
             while next_i + 3 <= data.len() {
-                let is_next_start = data[next_i] == 0 && data[next_i + 1] == 0 && (data[next_i + 2] == 1 || (next_i + 4 <= data.len() && data[next_i + 2] == 0 && data[next_i + 3] == 1));
+                let is_next_start = data[next_i] == 0
+                    && data[next_i + 1] == 0
+                    && (data[next_i + 2] == 1
+                        || (next_i + 4 <= data.len()
+                            && data[next_i + 2] == 0
+                            && data[next_i + 3] == 1));
                 if is_next_start {
                     nalu_end = next_i;
                     break;
@@ -2284,10 +2423,7 @@ mod tests {
         let annexb = parameter_sets_to_annexb(&hvcc, VideoCodec::H265);
         assert_eq!(
             annexb,
-            vec![
-                0, 0, 0, 1, 0x40, 0x01, 0, 0, 0, 1, 0x42, 0x01, 0, 0, 0, 1, 0x44,
-                0x01,
-            ]
+            vec![0, 0, 0, 1, 0x40, 0x01, 0, 0, 0, 1, 0x42, 0x01, 0, 0, 0, 1, 0x44, 0x01,]
         );
     }
 
@@ -2312,7 +2448,10 @@ mod tests {
         let mut hvcc = vec![0u8; 23];
         hvcc[0] = 1;
         hvcc[21] = 0xfc | 3;
-        assert_eq!(nal_length_size_from_extradata(&hvcc, VideoCodec::H265), Some(4));
+        assert_eq!(
+            nal_length_size_from_extradata(&hvcc, VideoCodec::H265),
+            Some(4)
+        );
     }
 
     #[test]
@@ -2405,7 +2544,8 @@ impl VideoEncoder for FfmpegEncoder {
         );
 
         // Get the full list of encoder candidates to try.
-        let mut candidates = Self::select_encoder_candidates(config.codec, config.preferred_hw, config.d3d11_device);
+        let mut candidates =
+            Self::select_encoder_candidates(config.codec, config.preferred_hw, config.d3d11_device);
         if config.yuv444 {
             // Only NVENC (high444p) and libx264 (yuv444p) can produce H.264
             // 4:4:4 here; VAAPI/QSV/AMF are 4:2:0-only on current drivers.
@@ -2472,16 +2612,19 @@ impl VideoEncoder for FfmpegEncoder {
 
         let send_frame: *mut ffi::AVFrame = match buffer {
             #[cfg(target_os = "windows")]
-            GpuBuffer::D3D11Texture { texture, array_index } => {
+            GpuBuffer::D3D11Texture {
+                texture,
+                array_index,
+            } => {
                 if self.hw_frames_ctx.is_null() {
                     #[cfg(target_os = "windows")]
                     unsafe {
-                        use windows::Win32::Graphics::Direct3D11::{
-                            ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, ID3D11Resource,
-                            D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ,
-                            D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
-                        };
                         use windows::core::Interface;
+                        use windows::Win32::Graphics::Direct3D11::{
+                            ID3D11Device, ID3D11DeviceContext, ID3D11Resource, ID3D11Texture2D,
+                            D3D11_CPU_ACCESS_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
+                            D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+                        };
 
                         let device_ptr = config.d3d11_device.ok_or_else(|| {
                             MediaError::EncodeError("D3D11 device not available in config".into())
@@ -2490,9 +2633,12 @@ impl VideoEncoder for FfmpegEncoder {
                             MediaError::EncodeError("D3D11 context not available in config".into())
                         })? as *mut std::ffi::c_void;
 
-                        let device = std::mem::ManuallyDrop::new(ID3D11Device::from_raw(device_ptr));
-                        let context = std::mem::ManuallyDrop::new(ID3D11DeviceContext::from_raw(context_ptr));
-                        let src_tex = std::mem::ManuallyDrop::new(ID3D11Texture2D::from_raw(*texture));
+                        let device =
+                            std::mem::ManuallyDrop::new(ID3D11Device::from_raw(device_ptr));
+                        let context =
+                            std::mem::ManuallyDrop::new(ID3D11DeviceContext::from_raw(context_ptr));
+                        let src_tex =
+                            std::mem::ManuallyDrop::new(ID3D11Texture2D::from_raw(*texture));
 
                         let mut src_desc = D3D11_TEXTURE2D_DESC::default();
                         (*src_tex).GetDesc(&mut src_desc);
@@ -2503,7 +2649,9 @@ impl VideoEncoder for FfmpegEncoder {
                         let staging = if let Some(stg) = &self.staging_texture {
                             let mut stg_desc = D3D11_TEXTURE2D_DESC::default();
                             stg.GetDesc(&mut stg_desc);
-                            if stg_desc.Width != src_desc.Width || stg_desc.Height != src_desc.Height {
+                            if stg_desc.Width != src_desc.Width
+                                || stg_desc.Height != src_desc.Height
+                            {
                                 let stg_desc_new = D3D11_TEXTURE2D_DESC {
                                     Width: src_desc.Width,
                                     Height: src_desc.Height,
@@ -2520,9 +2668,13 @@ impl VideoEncoder for FfmpegEncoder {
                                     MiscFlags: 0,
                                 };
                                 let mut stg_new = None;
-                                (*device).CreateTexture2D(&stg_desc_new, None, Some(&mut stg_new)).map_err(|e| {
-                                    MediaError::EncodeError(format!("CreateTexture2D staging failed: {e}"))
-                                })?;
+                                (*device)
+                                    .CreateTexture2D(&stg_desc_new, None, Some(&mut stg_new))
+                                    .map_err(|e| {
+                                        MediaError::EncodeError(format!(
+                                            "CreateTexture2D staging failed: {e}"
+                                        ))
+                                    })?;
                                 let stg_new = stg_new.unwrap();
                                 self.staging_texture = Some(stg_new.clone());
                                 stg_new
@@ -2546,25 +2698,35 @@ impl VideoEncoder for FfmpegEncoder {
                                 MiscFlags: 0,
                             };
                             let mut stg_new = None;
-                            (*device).CreateTexture2D(&stg_desc_new, None, Some(&mut stg_new)).map_err(|e| {
-                                MediaError::EncodeError(format!("CreateTexture2D staging failed: {e}"))
-                            })?;
+                            (*device)
+                                .CreateTexture2D(&stg_desc_new, None, Some(&mut stg_new))
+                                .map_err(|e| {
+                                    MediaError::EncodeError(format!(
+                                        "CreateTexture2D staging failed: {e}"
+                                    ))
+                                })?;
                             let stg_new = stg_new.unwrap();
                             self.staging_texture = Some(stg_new.clone());
                             stg_new
                         };
 
                         let src_res = (*src_tex).cast::<ID3D11Resource>().map_err(|e| {
-                            MediaError::EncodeError(format!("Cast src_tex to ID3D11Resource failed: {e}"))
+                            MediaError::EncodeError(format!(
+                                "Cast src_tex to ID3D11Resource failed: {e}"
+                            ))
                         })?;
                         let dst_res = staging.cast::<ID3D11Resource>().map_err(|e| {
-                            MediaError::EncodeError(format!("Cast staging to ID3D11Resource failed: {e}"))
+                            MediaError::EncodeError(format!(
+                                "Cast staging to ID3D11Resource failed: {e}"
+                            ))
                         })?;
 
                         (*context).CopySubresourceRegion(
                             &dst_res,
                             0,
-                            0, 0, 0,
+                            0,
+                            0,
+                            0,
                             &src_res,
                             *array_index,
                             None,
@@ -2572,9 +2734,11 @@ impl VideoEncoder for FfmpegEncoder {
                         (*context).Flush();
 
                         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-                        (*context).Map(&dst_res, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).map_err(|e| {
-                            MediaError::EncodeError(format!("Map staging failed: {e}"))
-                        })?;
+                        (*context)
+                            .Map(&dst_res, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                            .map_err(|e| {
+                                MediaError::EncodeError(format!("Map staging failed: {e}"))
+                            })?;
 
                         let src_stride = mapped.RowPitch as usize;
                         let src_ptr = mapped.pData as *const u8;
@@ -2629,13 +2793,17 @@ impl VideoEncoder for FfmpegEncoder {
                                 );
                                 if self.sws_ctx.is_null() {
                                     (*context).Unmap(&dst_res, 0);
-                                    return Err(MediaError::EncodeError("Failed to create SwsContext for BGRA→YUV/NV12".into()));
+                                    return Err(MediaError::EncodeError(
+                                        "Failed to create SwsContext for BGRA→YUV/NV12".into(),
+                                    ));
                                 }
                                 apply_colorspace(self.sws_ctx, &config.colorspace);
                             }
 
-                            let src_data: [*const u8; 4] = [src_ptr, ptr::null(), ptr::null(), ptr::null()];
-                            let src_linesize: [libc::c_int; 4] = [src_stride as libc::c_int, 0, 0, 0];
+                            let src_data: [*const u8; 4] =
+                                [src_ptr, ptr::null(), ptr::null(), ptr::null()];
+                            let src_linesize: [libc::c_int; 4] =
+                                [src_stride as libc::c_int, 0, 0, 0];
 
                             ffi::sws_scale(
                                 self.sws_ctx,
@@ -2657,264 +2825,352 @@ impl VideoEncoder for FfmpegEncoder {
 
                     #[cfg(not(target_os = "windows"))]
                     {
-                        return Err(MediaError::EncodeError("D3D11 zero-copy not supported on non-Windows".into()));
+                        return Err(MediaError::EncodeError(
+                            "D3D11 zero-copy not supported on non-Windows".into(),
+                        ));
                     }
 
                     self.sw_frame
-                } else { unsafe {
-                    ffi::av_frame_unref(self.frame);
-                    let ret = ffi::av_hwframe_get_buffer(self.hw_frames_ctx, self.frame, 0);
-                    if ret < 0 {
-                        log::error!("av_hwframe_get_buffer failed: {}", ret);
-                        return Err(ff_err(ret));
-                    }
+                } else {
+                    unsafe {
+                        ffi::av_frame_unref(self.frame);
+                        let ret = ffi::av_hwframe_get_buffer(self.hw_frames_ctx, self.frame, 0);
+                        if ret < 0 {
+                            log::error!("av_hwframe_get_buffer failed: {}", ret);
+                            return Err(ff_err(ret));
+                        }
 
-                    let dst_tex_ptr = (*self.frame).data[0] as *mut std::ffi::c_void;
-                    let dst_idx = (*self.frame).data[1] as u32;
+                        let dst_tex_ptr = (*self.frame).data[0] as *mut std::ffi::c_void;
+                        let dst_idx = (*self.frame).data[1] as u32;
 
-                    use windows::Win32::Graphics::Direct3D11::{
-                        ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, ID3D11Resource,
-                        ID3D11VideoDevice, ID3D11VideoContext, ID3D11VideoProcessor,
-                        ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView,
-                        ID3D11VideoProcessorOutputView, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
-                        D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
-                        D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_FRAME_FORMAT,
-                        D3D11_VIDEO_USAGE, D3D11_VPIV_DIMENSION, D3D11_VPOV_DIMENSION,
-                        D3D11_TEX2D_VPIV, D3D11_TEX2D_VPOV, D3D11_TEX2D_ARRAY_VPOV,
-                        D3D11_VIDEO_USAGE_PLAYBACK_NORMAL, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
-                        D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D,
-                        D3D11_VPOV_DIMENSION_TEXTURE2DARRAY,
-                        D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0,
-                    };
-                    use windows::Win32::Graphics::Dxgi::Common::DXGI_RATIONAL;
-                    use windows::core::Interface;
+                        use windows::core::Interface;
+                        use windows::Win32::Graphics::Direct3D11::{
+                            ID3D11Device, ID3D11DeviceContext, ID3D11Resource, ID3D11Texture2D,
+                            ID3D11VideoContext, ID3D11VideoDevice, ID3D11VideoProcessor,
+                            ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView,
+                            ID3D11VideoProcessorOutputView, D3D11_TEX2D_ARRAY_VPOV,
+                            D3D11_TEX2D_VPIV, D3D11_TEX2D_VPOV, D3D11_VIDEO_FRAME_FORMAT,
+                            D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
+                            D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
+                            D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC,
+                            D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0,
+                            D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
+                            D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_STREAM,
+                            D3D11_VIDEO_USAGE, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
+                            D3D11_VPIV_DIMENSION, D3D11_VPIV_DIMENSION_TEXTURE2D,
+                            D3D11_VPOV_DIMENSION, D3D11_VPOV_DIMENSION_TEXTURE2D,
+                            D3D11_VPOV_DIMENSION_TEXTURE2DARRAY,
+                        };
+                        use windows::Win32::Graphics::Dxgi::Common::DXGI_RATIONAL;
 
-                    let context_ptr = config.d3d11_context.ok_or_else(|| {
-                        MediaError::EncodeError("D3D11 context not available in config".into())
-                    })? as *mut std::ffi::c_void;
+                        let context_ptr = config.d3d11_context.ok_or_else(|| {
+                            MediaError::EncodeError("D3D11 context not available in config".into())
+                        })? as *mut std::ffi::c_void;
 
-                    let context = std::mem::ManuallyDrop::new(ID3D11DeviceContext::from_raw(context_ptr));
-                    let src_tex = std::mem::ManuallyDrop::new(ID3D11Texture2D::from_raw(*texture));
-                    let dst_tex = std::mem::ManuallyDrop::new(ID3D11Texture2D::from_raw(dst_tex_ptr));
+                        let context =
+                            std::mem::ManuallyDrop::new(ID3D11DeviceContext::from_raw(context_ptr));
+                        let src_tex =
+                            std::mem::ManuallyDrop::new(ID3D11Texture2D::from_raw(*texture));
+                        let dst_tex =
+                            std::mem::ManuallyDrop::new(ID3D11Texture2D::from_raw(dst_tex_ptr));
 
-                    let res = (|| -> Result<(), MediaError> {
-                        let mut src_desc = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC::default();
-                        let mut dst_desc = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC::default();
-                        (*src_tex).GetDesc(&mut src_desc);
-                        (*dst_tex).GetDesc(&mut dst_desc);
+                        let res = (|| -> Result<(), MediaError> {
+                            let mut src_desc =
+                                windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC::default(
+                                );
+                            let mut dst_desc =
+                                windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC::default(
+                                );
+                            (*src_tex).GetDesc(&mut src_desc);
+                            (*dst_tex).GetDesc(&mut dst_desc);
 
-                        static mut COPY_LOG_COUNT: u32 = 0;
-                        COPY_LOG_COUNT += 1;
-                        if COPY_LOG_COUNT == 1 || COPY_LOG_COUNT % 120 == 0 {
-                            log::info!(
+                            static mut COPY_LOG_COUNT: u32 = 0;
+                            COPY_LOG_COUNT += 1;
+                            if COPY_LOG_COUNT == 1 || COPY_LOG_COUNT % 120 == 0 {
+                                log::info!(
                                 "D3D11 zero-copy textures (copy #{}): src={:?}x{:?} format={} ArraySize={} | dst={:?}x{:?} format={} ArraySize={} dst_idx={}",
                                 COPY_LOG_COUNT,
                                 src_desc.Width, src_desc.Height, src_desc.Format.0, src_desc.ArraySize,
                                 dst_desc.Width, dst_desc.Height, dst_desc.Format.0, dst_desc.ArraySize,
                                 dst_idx
                             );
-                        }
+                            }
 
-                        if src_desc.Format == dst_desc.Format {
-                            if let (Ok(src_res), Ok(dst_res)) = ((*src_tex).cast::<ID3D11Resource>(), (*dst_tex).cast::<ID3D11Resource>()) {
-                                (*context).CopySubresourceRegion(
-                                    &dst_res,
-                                    dst_idx,
-                                    0, 0, 0,
-                                    &src_res,
-                                    *array_index,
-                                    None,
-                                );
-                                (*context).Flush();
+                            if src_desc.Format == dst_desc.Format {
+                                if let (Ok(src_res), Ok(dst_res)) = (
+                                    (*src_tex).cast::<ID3D11Resource>(),
+                                    (*dst_tex).cast::<ID3D11Resource>(),
+                                ) {
+                                    (*context).CopySubresourceRegion(
+                                        &dst_res,
+                                        dst_idx,
+                                        0,
+                                        0,
+                                        0,
+                                        &src_res,
+                                        *array_index,
+                                        None,
+                                    );
+                                    (*context).Flush();
+                                } else {
+                                    return Err(MediaError::EncodeError(
+                                        "Failed to cast textures to ID3D11Resource".into(),
+                                    ));
+                                }
                             } else {
-                                return Err(MediaError::EncodeError("Failed to cast textures to ID3D11Resource".into()));
-                            }
-                        } else {
-                            // Video Processor path
-                            let device_ptr = config.d3d11_device.ok_or_else(|| {
-                                MediaError::EncodeError("D3D11 device not available in config".into())
-                            })? as *mut std::ffi::c_void;
+                                // Video Processor path
+                                let device_ptr = config.d3d11_device.ok_or_else(|| {
+                                    MediaError::EncodeError(
+                                        "D3D11 device not available in config".into(),
+                                    )
+                                })?
+                                    as *mut std::ffi::c_void;
 
-                            // Our shaders first (d3d11_rgb_to_nv12.rs): the video
-                            // processor below picks one pixel's colour per 2x2
-                            // block, which smears thin coloured text. It stays as
-                            // the way for what the shaders do not do (10-bit,
-                            // BT.2020) and when they cannot be set up.
-                            // LUNARIS_D3D11_VIDEO_PROCESSOR=1 asks for it.
-                            let mut converted = false;
-                            let shader_colorspace = match config.colorspace.colorspace {
-                                crate::colorspace::Colorspace::Rec601 => Some(false),
-                                crate::colorspace::Colorspace::Rec709 => Some(true),
-                                _ => None,
-                            }
-                            .filter(|_| config.colorspace.bit_depth == 8);
-                            if let (false, Some(bt709)) = (self.rgb_to_nv12_off, shader_colorspace) {
-                                if self.rgb_to_nv12.is_none() {
-                                    if std::env::var_os("LUNARIS_D3D11_VIDEO_PROCESSOR").is_some_and(|v| v == "1") {
-                                        log::info!("BGRA to NV12 by the D3D11 video processor (LUNARIS_D3D11_VIDEO_PROCESSOR=1)");
-                                        self.rgb_to_nv12_off = true;
-                                    } else {
-                                        let d3d_device = std::mem::ManuallyDrop::new(ID3D11Device::from_raw(device_ptr));
-                                        match super::d3d11_rgb_to_nv12::RgbToNv12::new(&d3d_device, bt709, config.colorspace.full_range) {
-                                            Ok(converter) => {
-                                                log::info!(
+                                // Our shaders first (d3d11_rgb_to_nv12.rs): the video
+                                // processor below picks one pixel's colour per 2x2
+                                // block, which smears thin coloured text. It stays as
+                                // the way for what the shaders do not do (10-bit,
+                                // BT.2020) and when they cannot be set up.
+                                // LUNARIS_D3D11_VIDEO_PROCESSOR=1 asks for it.
+                                let mut converted = false;
+                                let shader_colorspace = match config.colorspace.colorspace {
+                                    crate::colorspace::Colorspace::Rec601 => Some(false),
+                                    crate::colorspace::Colorspace::Rec709 => Some(true),
+                                    _ => None,
+                                }
+                                .filter(|_| config.colorspace.bit_depth == 8);
+                                if let (false, Some(bt709)) =
+                                    (self.rgb_to_nv12_off, shader_colorspace)
+                                {
+                                    if self.rgb_to_nv12.is_none() {
+                                        if std::env::var_os("LUNARIS_D3D11_VIDEO_PROCESSOR")
+                                            .is_some_and(|v| v == "1")
+                                        {
+                                            log::info!("BGRA to NV12 by the D3D11 video processor (LUNARIS_D3D11_VIDEO_PROCESSOR=1)");
+                                            self.rgb_to_nv12_off = true;
+                                        } else {
+                                            let d3d_device = std::mem::ManuallyDrop::new(
+                                                ID3D11Device::from_raw(device_ptr),
+                                            );
+                                            match super::d3d11_rgb_to_nv12::RgbToNv12::new(
+                                                &d3d_device,
+                                                bt709,
+                                                config.colorspace.full_range,
+                                            ) {
+                                                Ok(converter) => {
+                                                    log::info!(
                                                     "BGRA to NV12 by shaders with filtered colour ({}, {} range)",
                                                     if bt709 { "BT.709" } else { "BT.601" },
                                                     if config.colorspace.full_range { "full" } else { "limited" }
                                                 );
-                                                self.rgb_to_nv12 = Some(converter);
+                                                    self.rgb_to_nv12 = Some(converter);
+                                                }
+                                                Err(e) => {
+                                                    log::warn!("BGRA to NV12 shaders not set up ({e}); using the D3D11 video processor");
+                                                    self.rgb_to_nv12_off = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if let Some(converter) = self.rgb_to_nv12.as_mut() {
+                                        match converter
+                                            .convert(&context, &src_tex, &dst_tex, dst_idx)
+                                        {
+                                            Ok(()) => {
+                                                (*context).Flush();
+                                                converted = true;
                                             }
                                             Err(e) => {
-                                                log::warn!("BGRA to NV12 shaders not set up ({e}); using the D3D11 video processor");
+                                                log::warn!("BGRA to NV12 shaders cannot convert this frame ({e}); using the D3D11 video processor");
+                                                self.rgb_to_nv12 = None;
                                                 self.rgb_to_nv12_off = true;
                                             }
                                         }
                                     }
                                 }
-                                if let Some(converter) = self.rgb_to_nv12.as_mut() {
-                                    match converter.convert(&context, &src_tex, &dst_tex, dst_idx) {
-                                        Ok(()) => {
-                                            (*context).Flush();
-                                            converted = true;
-                                        }
-                                        Err(e) => {
-                                            log::warn!("BGRA to NV12 shaders cannot convert this frame ({e}); using the D3D11 video processor");
-                                            self.rgb_to_nv12 = None;
-                                            self.rgb_to_nv12_off = true;
-                                        }
-                                    }
+                                if converted {
+                                    return Ok(());
                                 }
-                            }
-                            if converted {
-                                return Ok(());
-                            }
 
-                            if self.video_device.is_none() {
-                                let d3d_device = std::mem::ManuallyDrop::new(ID3D11Device::from_raw(device_ptr));
-                                let v_device = (*d3d_device).cast::<ID3D11VideoDevice>().map_err(|e| {
+                                if self.video_device.is_none() {
+                                    let d3d_device = std::mem::ManuallyDrop::new(
+                                        ID3D11Device::from_raw(device_ptr),
+                                    );
+                                    let v_device = (*d3d_device).cast::<ID3D11VideoDevice>().map_err(|e| {
                                     MediaError::EncodeError(format!("Cast ID3D11Device to ID3D11VideoDevice failed: {e}"))
                                 })?;
-                                self.video_device = Some(v_device);
-                            }
-                            let video_device = self.video_device.as_ref().unwrap();
+                                    self.video_device = Some(v_device);
+                                }
+                                let video_device = self.video_device.as_ref().unwrap();
 
-                            if self.video_context.is_none() {
-                                let v_context = (*context).cast::<ID3D11VideoContext>().map_err(|e| {
+                                if self.video_context.is_none() {
+                                    let v_context = (*context).cast::<ID3D11VideoContext>().map_err(|e| {
                                     MediaError::EncodeError(format!("Cast ID3D11DeviceContext to ID3D11VideoContext failed: {e}"))
                                 })?;
-                                self.video_context = Some(v_context);
-                            }
-                            let video_context = self.video_context.as_ref().unwrap();
+                                    self.video_context = Some(v_context);
+                                }
+                                let video_context = self.video_context.as_ref().unwrap();
 
-                            if self.video_processor.is_none() {
-                                let desc = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
-                                    InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
-                                    InputFrameRate: DXGI_RATIONAL { Numerator: config.fps, Denominator: 1 },
-                                    InputWidth: config.width,
-                                    InputHeight: config.height,
-                                    OutputFrameRate: DXGI_RATIONAL { Numerator: config.fps, Denominator: 1 },
-                                    OutputWidth: config.width,
-                                    OutputHeight: config.height,
-                                    Usage: D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
-                                };
-                                let enumerator = video_device.CreateVideoProcessorEnumerator(&desc).map_err(|e| {
-                                    MediaError::EncodeError(format!("CreateVideoProcessorEnumerator failed: {e}"))
-                                })?;
-                                let processor = video_device.CreateVideoProcessor(&enumerator, 0).map_err(|e| {
-                                    MediaError::EncodeError(format!("CreateVideoProcessor failed: {e}"))
-                                })?;
-                                // Same colourspace as the codec context tags (codec_ctx).
-                                super::set_video_processor_colorspace(video_context, &processor, &config.colorspace);
-                                self.video_enumerator = Some(enumerator);
-                                self.video_processor = Some(processor);
-                            }
-                            let video_processor = self.video_processor.as_ref().unwrap();
-                            let video_enumerator = self.video_enumerator.as_ref().unwrap();
-
-                            let mut recreate_views = false;
-                            if self.video_input_view.is_none() || self.cached_src_tex != *texture as usize {
-                                recreate_views = true;
-                            }
-                            if self.video_output_view.is_none() || self.cached_dst_tex != dst_tex_ptr as usize || self.cached_dst_idx != dst_idx {
-                                recreate_views = true;
-                            }
-
-                            if recreate_views {
-                                let input_desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
-                                    FourCC: 0,
-                                    ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
-                                    Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 {
-                                        Texture2D: D3D11_TEX2D_VPIV {
-                                            MipSlice: 0,
-                                            ArraySlice: *array_index,
+                                if self.video_processor.is_none() {
+                                    let desc = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
+                                        InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
+                                        InputFrameRate: DXGI_RATIONAL {
+                                            Numerator: config.fps,
+                                            Denominator: 1,
                                         },
-                                    },
-                                };
-                                let in_res = (*src_tex).cast::<ID3D11Resource>().map_err(|e| {
-                                    MediaError::EncodeError(format!("Cast src_tex to ID3D11Resource failed: {e}"))
-                                })?;
-                                let mut in_view = None;
-                                video_device.CreateVideoProcessorInputView(&in_res, video_enumerator, &input_desc, Some(&mut in_view)).map_err(|e| {
-                                    MediaError::EncodeError(format!("CreateVideoProcessorInputView failed: {e}"))
-                                })?;
-                                self.video_input_view = in_view;
-                                self.cached_src_tex = *texture as usize;
+                                        InputWidth: config.width,
+                                        InputHeight: config.height,
+                                        OutputFrameRate: DXGI_RATIONAL {
+                                            Numerator: config.fps,
+                                            Denominator: 1,
+                                        },
+                                        OutputWidth: config.width,
+                                        OutputHeight: config.height,
+                                        Usage: D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
+                                    };
+                                    let enumerator = video_device
+                                        .CreateVideoProcessorEnumerator(&desc)
+                                        .map_err(|e| {
+                                            MediaError::EncodeError(format!(
+                                                "CreateVideoProcessorEnumerator failed: {e}"
+                                            ))
+                                        })?;
+                                    let processor = video_device
+                                        .CreateVideoProcessor(&enumerator, 0)
+                                        .map_err(|e| {
+                                            MediaError::EncodeError(format!(
+                                                "CreateVideoProcessor failed: {e}"
+                                            ))
+                                        })?;
+                                    // Same colourspace as the codec context tags (codec_ctx).
+                                    super::set_video_processor_colorspace(
+                                        video_context,
+                                        &processor,
+                                        &config.colorspace,
+                                    );
+                                    self.video_enumerator = Some(enumerator);
+                                    self.video_processor = Some(processor);
+                                }
+                                let video_processor = self.video_processor.as_ref().unwrap();
+                                let video_enumerator = self.video_enumerator.as_ref().unwrap();
 
-                                let output_desc = if dst_desc.ArraySize > 1 {
-                                    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
-                                        ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2DARRAY,
-                                        Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
-                                            Texture2DArray: D3D11_TEX2D_ARRAY_VPOV {
+                                let mut recreate_views = false;
+                                if self.video_input_view.is_none()
+                                    || self.cached_src_tex != *texture as usize
+                                {
+                                    recreate_views = true;
+                                }
+                                if self.video_output_view.is_none()
+                                    || self.cached_dst_tex != dst_tex_ptr as usize
+                                    || self.cached_dst_idx != dst_idx
+                                {
+                                    recreate_views = true;
+                                }
+
+                                if recreate_views {
+                                    let input_desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
+                                        FourCC: 0,
+                                        ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
+                                        Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 {
+                                            Texture2D: D3D11_TEX2D_VPIV {
                                                 MipSlice: 0,
-                                                FirstArraySlice: dst_idx,
-                                                ArraySize: 1,
+                                                ArraySlice: *array_index,
                                             },
                                         },
-                                    }
-                                } else {
-                                    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
-                                        ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
-                                        Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
-                                            Texture2D: D3D11_TEX2D_VPOV {
-                                                MipSlice: 0,
+                                    };
+                                    let in_res =
+                                        (*src_tex).cast::<ID3D11Resource>().map_err(|e| {
+                                            MediaError::EncodeError(format!(
+                                                "Cast src_tex to ID3D11Resource failed: {e}"
+                                            ))
+                                        })?;
+                                    let mut in_view = None;
+                                    video_device
+                                        .CreateVideoProcessorInputView(
+                                            &in_res,
+                                            video_enumerator,
+                                            &input_desc,
+                                            Some(&mut in_view),
+                                        )
+                                        .map_err(|e| {
+                                            MediaError::EncodeError(format!(
+                                                "CreateVideoProcessorInputView failed: {e}"
+                                            ))
+                                        })?;
+                                    self.video_input_view = in_view;
+                                    self.cached_src_tex = *texture as usize;
+
+                                    let output_desc = if dst_desc.ArraySize > 1 {
+                                        D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
+                                            ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2DARRAY,
+                                            Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
+                                                Texture2DArray: D3D11_TEX2D_ARRAY_VPOV {
+                                                    MipSlice: 0,
+                                                    FirstArraySlice: dst_idx,
+                                                    ArraySize: 1,
+                                                },
                                             },
-                                        },
-                                    }
-                                };
-                                let out_res = (*dst_tex).cast::<ID3D11Resource>().map_err(|e| {
-                                    MediaError::EncodeError(format!("Cast dst_tex to ID3D11Resource failed: {e}"))
-                                })?;
-                                let mut out_view = None;
-                                video_device.CreateVideoProcessorOutputView(&out_res, video_enumerator, &output_desc, Some(&mut out_view)).map_err(|e| {
-                                    MediaError::EncodeError(format!("CreateVideoProcessorOutputView failed: {e}"))
-                                })?;
-                                self.video_output_view = out_view;
-                                self.cached_dst_tex = dst_tex_ptr as usize;
-                                self.cached_dst_idx = dst_idx;
+                                        }
+                                    } else {
+                                        D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
+                                            ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
+                                            Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
+                                                Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
+                                            },
+                                        }
+                                    };
+                                    let out_res =
+                                        (*dst_tex).cast::<ID3D11Resource>().map_err(|e| {
+                                            MediaError::EncodeError(format!(
+                                                "Cast dst_tex to ID3D11Resource failed: {e}"
+                                            ))
+                                        })?;
+                                    let mut out_view = None;
+                                    video_device
+                                        .CreateVideoProcessorOutputView(
+                                            &out_res,
+                                            video_enumerator,
+                                            &output_desc,
+                                            Some(&mut out_view),
+                                        )
+                                        .map_err(|e| {
+                                            MediaError::EncodeError(format!(
+                                                "CreateVideoProcessorOutputView failed: {e}"
+                                            ))
+                                        })?;
+                                    self.video_output_view = out_view;
+                                    self.cached_dst_tex = dst_tex_ptr as usize;
+                                    self.cached_dst_idx = dst_idx;
+                                }
+
+                                let input_view = self.video_input_view.as_ref().unwrap();
+                                let output_view = self.video_output_view.as_ref().unwrap();
+
+                                let mut stream = D3D11_VIDEO_PROCESSOR_STREAM::default();
+                                stream.Enable = true.into();
+                                stream.pInputSurface =
+                                    std::mem::ManuallyDrop::new(Some(input_view.clone()));
+                                let streams = [stream];
+
+                                video_context
+                                    .VideoProcessorBlt(video_processor, output_view, 0, &streams)
+                                    .map_err(|e| {
+                                        MediaError::EncodeError(format!(
+                                            "VideoProcessorBlt failed: {e}"
+                                        ))
+                                    })?;
+                                (*context).Flush();
                             }
+                            Ok(())
+                        })();
 
-                            let input_view = self.video_input_view.as_ref().unwrap();
-                            let output_view = self.video_output_view.as_ref().unwrap();
+                        res?;
 
-                            let mut stream = D3D11_VIDEO_PROCESSOR_STREAM::default();
-                            stream.Enable = true.into();
-                            stream.pInputSurface = std::mem::ManuallyDrop::new(Some(input_view.clone()));
-                            let streams = [stream];
-
-                            video_context.VideoProcessorBlt(video_processor, output_view, 0, &streams).map_err(|e| {
-                                MediaError::EncodeError(format!("VideoProcessorBlt failed: {e}"))
-                            })?;
-                            (*context).Flush();
-                        }
-                        Ok(())
-                    })();
-
-                    res?;
-
-                    (*self.frame).width = config.width as libc::c_int;
-                    (*self.frame).height = config.height as libc::c_int;
-                    self.frame
-                } }
+                        (*self.frame).width = config.width as libc::c_int;
+                        (*self.frame).height = config.height as libc::c_int;
+                        self.frame
+                    }
+                }
             }
 
             // Zero copy on macOS (Sunshine nv12_zero_device.cpp): the
@@ -2925,29 +3181,44 @@ impl VideoEncoder for FfmpegEncoder {
             GpuBuffer::CVPixelBuffer { pixel_buffer } => {
                 if self.hw_frames_ctx.is_null() {
                     return Err(MediaError::EncodeError(
-                        "a CVPixelBuffer needs the VideoToolbox encoder (no hardware frames)".into(),
+                        "a CVPixelBuffer needs the VideoToolbox encoder (no hardware frames)"
+                            .into(),
                     ));
                 }
-                unsafe extern "C" fn release_pixel_buffer(_opaque: *mut libc::c_void, data: *mut u8) {
-                    if let Some(pb) = std::ptr::NonNull::new(data as *mut objc2_core_video::CVPixelBuffer) {
+                unsafe extern "C" fn release_pixel_buffer(
+                    _opaque: *mut libc::c_void,
+                    data: *mut u8,
+                ) {
+                    if let Some(pb) =
+                        std::ptr::NonNull::new(data as *mut objc2_core_video::CVPixelBuffer)
+                    {
                         drop(objc2_core_foundation::CFRetained::from_raw(pb));
                     }
                 }
-                let pb = std::ptr::NonNull::new(*pixel_buffer as *mut objc2_core_video::CVPixelBuffer)
-                    .ok_or_else(|| MediaError::EncodeError("empty CVPixelBuffer".into()))?;
+                let pb =
+                    std::ptr::NonNull::new(*pixel_buffer as *mut objc2_core_video::CVPixelBuffer)
+                        .ok_or_else(|| MediaError::EncodeError("empty CVPixelBuffer".into()))?;
                 unsafe {
                     ffi::av_frame_unref(self.frame);
                     // A retain owned by the AVBuffer, released when FFmpeg
                     // (and VideoToolbox) are done with the frame.
-                    let held = objc2_core_foundation::CFRetained::into_raw(objc2_core_foundation::CFRetained::retain(pb));
-                    (*self.frame).buf[0] =
-                        ffi::av_buffer_create(held.as_ptr() as *mut u8, 0, Some(release_pixel_buffer), ptr::null_mut(), 0);
+                    let held = objc2_core_foundation::CFRetained::into_raw(
+                        objc2_core_foundation::CFRetained::retain(pb),
+                    );
+                    (*self.frame).buf[0] = ffi::av_buffer_create(
+                        held.as_ptr() as *mut u8,
+                        0,
+                        Some(release_pixel_buffer),
+                        ptr::null_mut(),
+                        0,
+                    );
                     if (*self.frame).buf[0].is_null() {
                         release_pixel_buffer(ptr::null_mut(), held.as_ptr() as *mut u8);
                         return Err(MediaError::EncodeError("av_buffer_create failed".into()));
                     }
                     (*self.frame).data[3] = pb.as_ptr() as *mut u8;
-                    (*self.frame).format = ffi::AVPixelFormat::AV_PIX_FMT_VIDEOTOOLBOX as libc::c_int;
+                    (*self.frame).format =
+                        ffi::AVPixelFormat::AV_PIX_FMT_VIDEOTOOLBOX as libc::c_int;
                     (*self.frame).width = config.width as libc::c_int;
                     (*self.frame).height = config.height as libc::c_int;
                     (*self.frame).hw_frames_ctx = ffi::av_buffer_ref(self.hw_frames_ctx);
@@ -2958,7 +3229,9 @@ impl VideoEncoder for FfmpegEncoder {
             #[cfg(target_os = "linux")]
             GpuBuffer::DmaBuf { .. } => {
                 // Handled by `encode_dmabuf` before this match.
-                return Err(MediaError::EncodeError("unexpected DMA-BUF in generic path".into()));
+                return Err(MediaError::EncodeError(
+                    "unexpected DMA-BUF in generic path".into(),
+                ));
             }
 
             #[cfg(target_os = "linux")]
@@ -2998,14 +3271,17 @@ impl VideoEncoder for FfmpegEncoder {
                             PixelFormat::BGRA => src_stride * h,
                             PixelFormat::NV12 => src_stride * h + src_stride * (h / 2),
                             PixelFormat::P010 => {
-                                return Err(MediaError::EncodeError("P010 CUDA software fallback not supported".into()));
+                                return Err(MediaError::EncodeError(
+                                    "P010 CUDA software fallback not supported".into(),
+                                ));
                             }
                         };
 
                         let mut old_ctx: *mut std::ffi::c_void = ptr::null_mut();
                         if *cuda_context != 0 {
                             (copier.cu_ctx_get_current)(&mut old_ctx);
-                            let res = (copier.cu_ctx_set_current)(*cuda_context as *mut std::ffi::c_void);
+                            let res =
+                                (copier.cu_ctx_set_current)(*cuda_context as *mut std::ffi::c_void);
                             if res != 0 {
                                 return Err(MediaError::EncodeError(format!(
                                     "cuCtxSetCurrent capture context failed: {}",
@@ -3046,7 +3322,11 @@ impl VideoEncoder for FfmpegEncoder {
                             )));
                         }
 
-                        let (src_pix_fmt, src_data, src_linesize): (ffi::AVPixelFormat, [*const u8; 4], [libc::c_int; 4]) = match format {
+                        let (src_pix_fmt, src_data, src_linesize): (
+                            ffi::AVPixelFormat,
+                            [*const u8; 4],
+                            [libc::c_int; 4],
+                        ) = match format {
                             PixelFormat::BGRA => (
                                 ffi::AVPixelFormat::AV_PIX_FMT_BGRA,
                                 [host_data.as_ptr(), ptr::null(), ptr::null(), ptr::null()],
@@ -3054,7 +3334,12 @@ impl VideoEncoder for FfmpegEncoder {
                             ),
                             PixelFormat::NV12 => (
                                 ffi::AVPixelFormat::AV_PIX_FMT_NV12,
-                                [host_data.as_ptr(), host_data.as_ptr().add(src_stride * h), ptr::null(), ptr::null()],
+                                [
+                                    host_data.as_ptr(),
+                                    host_data.as_ptr().add(src_stride * h),
+                                    ptr::null(),
+                                    ptr::null(),
+                                ],
                                 [src_stride as libc::c_int, src_stride as libc::c_int, 0, 0],
                             ),
                             PixelFormat::P010 => unreachable!(),
@@ -3074,7 +3359,9 @@ impl VideoEncoder for FfmpegEncoder {
                                 ptr::null(),
                             );
                             if self.sws_ctx.is_null() {
-                                return Err(MediaError::EncodeError("Failed to create SwsContext for CUDA software fallback".into()));
+                                return Err(MediaError::EncodeError(
+                                    "Failed to create SwsContext for CUDA software fallback".into(),
+                                ));
                             }
                             apply_colorspace(self.sws_ctx, &config.colorspace);
                             log::info!(
@@ -3102,127 +3389,130 @@ impl VideoEncoder for FfmpegEncoder {
                     self.sw_frame
                 } else {
                     unsafe {
-                    // Extract FFmpeg's CUDA context
-                    if self.hw_device_ctx.is_null() {
-                        return Err(MediaError::EncodeError("hw_device_ctx is null".into()));
-                    }
-                    let buffer_ref = self.hw_device_ctx as *mut ffi::AVBufferRef;
-                    if buffer_ref.is_null() || (*buffer_ref).data.is_null() {
-                        return Err(MediaError::EncodeError("hw_device_ctx data is null".into()));
-                    }
-                    let device_ctx = (*buffer_ref).data as *mut ffi::AVHWDeviceContext;
-                    if device_ctx.is_null() || (*device_ctx).hwctx.is_null() {
-                        return Err(MediaError::EncodeError("hwctx is null".into()));
-                    }
-                    let ffmpeg_ctx = *((*device_ctx).hwctx as *mut *mut std::ffi::c_void);
-                    if ffmpeg_ctx.is_null() {
-                        return Err(MediaError::EncodeError("ffmpeg_ctx is null".into()));
-                    }
+                        // Extract FFmpeg's CUDA context
+                        if self.hw_device_ctx.is_null() {
+                            return Err(MediaError::EncodeError("hw_device_ctx is null".into()));
+                        }
+                        let buffer_ref = self.hw_device_ctx as *mut ffi::AVBufferRef;
+                        if buffer_ref.is_null() || (*buffer_ref).data.is_null() {
+                            return Err(MediaError::EncodeError(
+                                "hw_device_ctx data is null".into(),
+                            ));
+                        }
+                        let device_ctx = (*buffer_ref).data as *mut ffi::AVHWDeviceContext;
+                        if device_ctx.is_null() || (*device_ctx).hwctx.is_null() {
+                            return Err(MediaError::EncodeError("hwctx is null".into()));
+                        }
+                        let ffmpeg_ctx = *((*device_ctx).hwctx as *mut *mut std::ffi::c_void);
+                        if ffmpeg_ctx.is_null() {
+                            return Err(MediaError::EncodeError("ffmpeg_ctx is null".into()));
+                        }
 
-                    // Save current context, and set FFmpeg's context as current
-                    let mut old_ctx: *mut std::ffi::c_void = std::ptr::null_mut();
-                    (copier.cu_ctx_get_current)(&mut old_ctx);
-                    let res = (copier.cu_ctx_set_current)(ffmpeg_ctx);
-                    if res != 0 {
-                        return Err(MediaError::EncodeError(format!(
-                            "cuCtxSetCurrent failed: {}",
-                            res
-                        )));
-                    }
+                        // Save current context, and set FFmpeg's context as current
+                        let mut old_ctx: *mut std::ffi::c_void = std::ptr::null_mut();
+                        (copier.cu_ctx_get_current)(&mut old_ctx);
+                        let res = (copier.cu_ctx_set_current)(ffmpeg_ctx);
+                        if res != 0 {
+                            return Err(MediaError::EncodeError(format!(
+                                "cuCtxSetCurrent failed: {}",
+                                res
+                            )));
+                        }
 
-                    // Use RAII to restore context on scope exit
-                    struct ContextRestorer<'a> {
-                        copier: &'a CudaCopier,
-                        old_ctx: *mut std::ffi::c_void,
-                    }
-                    impl<'a> Drop for ContextRestorer<'a> {
-                        fn drop(&mut self) {
-                            unsafe {
-                                (self.copier.cu_ctx_set_current)(self.old_ctx);
+                        // Use RAII to restore context on scope exit
+                        struct ContextRestorer<'a> {
+                            copier: &'a CudaCopier,
+                            old_ctx: *mut std::ffi::c_void,
+                        }
+                        impl<'a> Drop for ContextRestorer<'a> {
+                            fn drop(&mut self) {
+                                unsafe {
+                                    (self.copier.cu_ctx_set_current)(self.old_ctx);
+                                }
                             }
                         }
-                    }
-                    let _restorer = ContextRestorer { copier, old_ctx };
+                        let _restorer = ContextRestorer { copier, old_ctx };
 
-                    ffi::av_frame_unref(self.frame);
-                    let ret = ffi::av_hwframe_get_buffer(self.hw_frames_ctx, self.frame, 0);
-                    if ret < 0 {
-                        log::error!("av_hwframe_get_buffer failed: {}", ret);
-                        return Err(ff_err(ret));
-                    }
+                        ffi::av_frame_unref(self.frame);
+                        let ret = ffi::av_hwframe_get_buffer(self.hw_frames_ctx, self.frame, 0);
+                        if ret < 0 {
+                            log::error!("av_hwframe_get_buffer failed: {}", ret);
+                            return Err(ff_err(ret));
+                        }
 
-                    let dst_y = (*self.frame).data[0] as u64;
-                    let dst_stride_y = (*self.frame).linesize[0] as usize;
+                        let dst_y = (*self.frame).data[0] as u64;
+                        let dst_stride_y = (*self.frame).linesize[0] as usize;
 
-                    if *format == PixelFormat::BGRA {
-                        if src_stride == dst_stride_y {
-                            let res = (copier.cu_memcpy_dtod)(dst_y, src_y, src_stride * h);
-                            if res != 0 {
-                                return Err(MediaError::EncodeError(format!(
-                                    "cuMemcpyDtoD BGRA plane failed: {}",
-                                    res
-                                )));
+                        if *format == PixelFormat::BGRA {
+                            if src_stride == dst_stride_y {
+                                let res = (copier.cu_memcpy_dtod)(dst_y, src_y, src_stride * h);
+                                if res != 0 {
+                                    return Err(MediaError::EncodeError(format!(
+                                        "cuMemcpyDtoD BGRA plane failed: {}",
+                                        res
+                                    )));
+                                }
+                            } else {
+                                let w_bytes = *width as usize * 4;
+                                for row in 0..h {
+                                    let src_row = src_y + (row * src_stride) as u64;
+                                    let dst_row = dst_y + (row * dst_stride_y) as u64;
+                                    let res = (copier.cu_memcpy_dtod)(dst_row, src_row, w_bytes);
+                                    if res != 0 {
+                                        return Err(MediaError::EncodeError(format!(
+                                            "cuMemcpyDtoD BGRA row {} failed: {}",
+                                            row, res
+                                        )));
+                                    }
+                                }
                             }
                         } else {
-                            let w_bytes = *width as usize * 4;
-                            for row in 0..h {
-                                let src_row = src_y + (row * src_stride) as u64;
-                                let dst_row = dst_y + (row * dst_stride_y) as u64;
-                                let res = (copier.cu_memcpy_dtod)(dst_row, src_row, w_bytes);
-                                if res != 0 {
-                                    return Err(MediaError::EncodeError(format!(
-                                        "cuMemcpyDtoD BGRA row {} failed: {}",
-                                        row, res
-                                    )));
-                                }
-                            }
-                        }
-                    } else {
-                        let src_uv = src_y + (src_stride as u64 * h as u64);
-                        let dst_uv = (*self.frame).data[1] as u64;
-                        let dst_stride_uv = (*self.frame).linesize[1] as usize;
-                        let w = *width as usize;
+                            let src_uv = src_y + (src_stride as u64 * h as u64);
+                            let dst_uv = (*self.frame).data[1] as u64;
+                            let dst_stride_uv = (*self.frame).linesize[1] as usize;
+                            let w = *width as usize;
 
-                        if src_stride == dst_stride_y && src_stride == dst_stride_uv {
-                            let res = (copier.cu_memcpy_dtod)(dst_y, src_y, src_stride * h);
-                            if res != 0 {
-                                return Err(MediaError::EncodeError(format!(
-                                    "cuMemcpyDtoD Y plane failed: {}",
-                                    res
-                                )));
-                            }
-                            let res = (copier.cu_memcpy_dtod)(dst_uv, src_uv, src_stride * (h / 2));
-                            if res != 0 {
-                                return Err(MediaError::EncodeError(format!(
-                                    "cuMemcpyDtoD UV plane failed: {}",
-                                    res
-                                )));
-                            }
-                        } else {
-                            for row in 0..h {
-                                let src_row = src_y + (row * src_stride) as u64;
-                                let dst_row = dst_y + (row * dst_stride_y) as u64;
-                                let res = (copier.cu_memcpy_dtod)(dst_row, src_row, w);
+                            if src_stride == dst_stride_y && src_stride == dst_stride_uv {
+                                let res = (copier.cu_memcpy_dtod)(dst_y, src_y, src_stride * h);
                                 if res != 0 {
                                     return Err(MediaError::EncodeError(format!(
-                                        "cuMemcpyDtoD Y row {} failed: {}",
-                                        row, res
+                                        "cuMemcpyDtoD Y plane failed: {}",
+                                        res
                                     )));
                                 }
-                            }
-                            for row in 0..(h / 2) {
-                                let src_row = src_uv + (row * src_stride) as u64;
-                                let dst_row = dst_uv + (row * dst_stride_uv) as u64;
-                                let res = (copier.cu_memcpy_dtod)(dst_row, src_row, w);
+                                let res =
+                                    (copier.cu_memcpy_dtod)(dst_uv, src_uv, src_stride * (h / 2));
                                 if res != 0 {
                                     return Err(MediaError::EncodeError(format!(
-                                        "cuMemcpyDtoD UV row {} failed: {}",
-                                        row, res
+                                        "cuMemcpyDtoD UV plane failed: {}",
+                                        res
                                     )));
+                                }
+                            } else {
+                                for row in 0..h {
+                                    let src_row = src_y + (row * src_stride) as u64;
+                                    let dst_row = dst_y + (row * dst_stride_y) as u64;
+                                    let res = (copier.cu_memcpy_dtod)(dst_row, src_row, w);
+                                    if res != 0 {
+                                        return Err(MediaError::EncodeError(format!(
+                                            "cuMemcpyDtoD Y row {} failed: {}",
+                                            row, res
+                                        )));
+                                    }
+                                }
+                                for row in 0..(h / 2) {
+                                    let src_row = src_uv + (row * src_stride) as u64;
+                                    let dst_row = dst_uv + (row * dst_stride_uv) as u64;
+                                    let res = (copier.cu_memcpy_dtod)(dst_row, src_row, w);
+                                    if res != 0 {
+                                        return Err(MediaError::EncodeError(format!(
+                                            "cuMemcpyDtoD UV row {} failed: {}",
+                                            row, res
+                                        )));
+                                    }
                                 }
                             }
                         }
-                    }
                     }
                     self.frame
                 }
@@ -3247,7 +3537,9 @@ impl VideoEncoder for FfmpegEncoder {
 
                 let sw_format = match hw_type {
                     HwAccelType::Nvenc => ffi::AVPixelFormat::AV_PIX_FMT_BGRA,
-                    HwAccelType::Software if config.yuv444 => ffi::AVPixelFormat::AV_PIX_FMT_YUV444P,
+                    HwAccelType::Software if config.yuv444 => {
+                        ffi::AVPixelFormat::AV_PIX_FMT_YUV444P
+                    }
                     HwAccelType::Software => ffi::AVPixelFormat::AV_PIX_FMT_YUV420P,
                     _ => ffi::AVPixelFormat::AV_PIX_FMT_NV12,
                 };
@@ -3327,7 +3619,8 @@ impl VideoEncoder for FfmpegEncoder {
                             unsafe {
                                 let dst = (*self.sw_frame).data[0];
                                 let dst_stride = (*self.sw_frame).linesize[0] as usize;
-                                if src_stride == dst_stride && data.len() >= src_stride * h as usize {
+                                if src_stride == dst_stride && data.len() >= src_stride * h as usize
+                                {
                                     ptr::copy_nonoverlapping(
                                         data.as_ptr(),
                                         dst,
@@ -3539,8 +3832,14 @@ impl VideoEncoder for FfmpegEncoder {
             }
         }
         unsafe {
-            (*self.codec_ctx).time_base = ffi::AVRational { num: 1, den: fps as libc::c_int };
-            (*self.codec_ctx).framerate = ffi::AVRational { num: fps as libc::c_int, den: 1 };
+            (*self.codec_ctx).time_base = ffi::AVRational {
+                num: 1,
+                den: fps as libc::c_int,
+            };
+            (*self.codec_ctx).framerate = ffi::AVRational {
+                num: fps as libc::c_int,
+                den: 1,
+            };
         }
         self.force_keyframe = true;
         log::debug!("FFmpeg target FPS updated to {}", fps);
@@ -3778,10 +4077,21 @@ impl FfmpegEncoder {
         buffer: &GpuBuffer,
         pts_us: u64,
     ) -> Result<Vec<EncodedVideoFrame>, MediaError> {
-        let GpuBuffer::DmaBuf { fd, offset, stride, modifier, size, width, height, fourcc, aux_planes } =
-            buffer
+        let GpuBuffer::DmaBuf {
+            fd,
+            offset,
+            stride,
+            modifier,
+            size,
+            width,
+            height,
+            fourcc,
+            aux_planes,
+        } = buffer
         else {
-            return Err(MediaError::EncodeError("encode_dmabuf: not a DMA-BUF".into()));
+            return Err(MediaError::EncodeError(
+                "encode_dmabuf: not a DMA-BUF".into(),
+            ));
         };
         let frame = super::vaapi_dmabuf::DmabufFrame {
             fd: *fd,
@@ -3806,7 +4116,10 @@ impl FfmpegEncoder {
             );
             self.dmabuf_zero_copy_failed = true;
         }
-        if hw_type == HwAccelType::Vaapi && !self.hw_frames_ctx.is_null() && !self.dmabuf_zero_copy_failed {
+        if hw_type == HwAccelType::Vaapi
+            && !self.hw_frames_ctx.is_null()
+            && !self.dmabuf_zero_copy_failed
+        {
             match self.vaapi_convert_dmabuf(&frame) {
                 Ok(()) => return self.submit_frame(self.frame, pts_us),
                 Err(e) => {
@@ -3832,7 +4145,10 @@ impl FfmpegEncoder {
             match self.vaapi_copy_dmabuf(&frame) {
                 Ok(()) => return self.submit_frame(self.frame, pts_us),
                 Err(e) => {
-                    log::warn!("GPU copy into a VA surface failed ({}); falling back to EGL readback", e);
+                    log::warn!(
+                        "GPU copy into a VA surface failed ({}); falling back to EGL readback",
+                        e
+                    );
                     self.dmabuf_gpu_copy_failed = true;
                     self.vaapi_dmabuf = None;
                     unsafe { ffi::av_frame_unref(self.frame) };
@@ -3845,16 +4161,20 @@ impl FfmpegEncoder {
             self.dmabuf_readback = Some(crate::capture::egl_import::EglImporter::new()?);
             log::info!("DMA-BUF readback via EGL enabled for {:?} encoder", hw_type);
         }
-        let bgra = self.dmabuf_readback.as_mut().unwrap().import_dmabuf_planes(
-            frame.fd,
-            frame.width,
-            frame.height,
-            frame.stride,
-            frame.drm_format,
-            frame.offset,
-            frame.modifier,
-            frame.aux_planes,
-        )?;
+        let bgra = self
+            .dmabuf_readback
+            .as_mut()
+            .unwrap()
+            .import_dmabuf_planes(
+                frame.fd,
+                frame.width,
+                frame.height,
+                frame.stride,
+                frame.drm_format,
+                frame.offset,
+                frame.modifier,
+                frame.aux_planes,
+            )?;
         let cpu = GpuBuffer::CpuBuffer {
             data: bgra,
             stride: frame.width * 4,
@@ -3888,7 +4208,10 @@ impl FfmpegEncoder {
             pitch: frame.stride,
             aux_planes: frame.aux_planes,
         };
-        self.dmabuf_readback.as_mut().unwrap().copy_dmabuf(&src, &target)?;
+        self.dmabuf_readback
+            .as_mut()
+            .unwrap()
+            .copy_dmabuf(&src, &target)?;
         unsafe {
             ffi::av_frame_unref(self.frame);
             let ret = ffi::av_hwframe_get_buffer(self.hw_frames_ctx, self.frame, 0);

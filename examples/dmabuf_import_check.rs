@@ -52,7 +52,16 @@ type GbmBoGetU32 = unsafe extern "C" fn(*mut c_void) -> u32;
 type GbmBoGetI32 = unsafe extern "C" fn(*mut c_void) -> i32;
 type GbmBoGetU64 = unsafe extern "C" fn(*mut c_void) -> u64;
 type GbmBoPlaneU32 = unsafe extern "C" fn(*mut c_void, i32) -> u32;
-type GbmBoMap = unsafe extern "C" fn(*mut c_void, u32, u32, u32, u32, u32, *mut u32, *mut *mut c_void) -> *mut c_void;
+type GbmBoMap = unsafe extern "C" fn(
+    *mut c_void,
+    u32,
+    u32,
+    u32,
+    u32,
+    u32,
+    *mut u32,
+    *mut *mut c_void,
+) -> *mut c_void;
 type GbmBoUnmap = unsafe extern "C" fn(*mut c_void, *mut c_void);
 type GbmBoDestroy = unsafe extern "C" fn(*mut c_void);
 
@@ -65,7 +74,11 @@ fn fourcc(s: &str) -> u32 {
 
 /// One pixel of the test picture in `format` (top half red, bottom half grey).
 fn pixel(format: u32, red: bool) -> u32 {
-    let (r, g, b) = if red { (1.0, 0.0, 0.0) } else { (0.5, 0.5, 0.5) };
+    let (r, g, b) = if red {
+        (1.0, 0.0, 0.0)
+    } else {
+        (0.5, 0.5, 0.5)
+    };
     match &format.to_le_bytes() {
         b"AB30" | b"XB30" => {
             let q = |v: f64| (v * 1023.0).round() as u32;
@@ -88,7 +101,9 @@ fn pixel(format: u32, red: bool) -> u32 {
 
 fn scanout_layout(card_filter: Option<&str>) -> Option<(String, u32, u64)> {
     for path in kms::card_paths(Path::new("/dev/dri")) {
-        let Ok(card) = Card::open(&path) else { continue };
+        let Ok(card) = Card::open(&path) else {
+            continue;
+        };
         if card_filter.is_some_and(|c| c != card.name) {
             continue;
         }
@@ -117,14 +132,25 @@ fn main() {
     let arg = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
 
     let detected = scanout_layout(arg("--card").as_deref());
-    let card = arg("--card").or_else(|| detected.as_ref().map(|d| d.0.clone())).unwrap_or_else(|| "card0".into());
-    let format = arg("--format").map(|f| fourcc(&f)).or(detected.as_ref().map(|d| d.1)).unwrap_or(fourcc("XR24"));
+    let card = arg("--card")
+        .or_else(|| detected.as_ref().map(|d| d.0.clone()))
+        .unwrap_or_else(|| "card0".into());
+    let format = arg("--format")
+        .map(|f| fourcc(&f))
+        .or(detected.as_ref().map(|d| d.1))
+        .unwrap_or(fourcc("XR24"));
     let modifier = arg("--modifier")
         .and_then(|m| u64::from_str_radix(m.trim_start_matches("0x"), 16).ok())
         .or(detected.as_ref().map(|d| d.2))
         .unwrap_or(0);
     let node = kms::render_node_for_card(Path::new("/sys"), &card).expect("render node");
-    println!("testing {} modifier {:#018x} on {} ({})", kms::fourcc_str(format), modifier, card, node);
+    println!(
+        "testing {} modifier {:#018x} on {} ({})",
+        kms::fourcc_str(format),
+        modifier,
+        card,
+        node
+    );
     let (w, h) = (1920u32, 1080u32);
 
     // --- Allocate and fill a buffer with that layout (GBM) ---
@@ -134,16 +160,22 @@ fn main() {
     assert!(node_fd >= 0, "open {}", node);
     let mut ok = true;
     unsafe {
-        let create_device: libloading::Symbol<GbmCreateDevice> = gbm.get(b"gbm_create_device\0").unwrap();
-        let device_destroy: libloading::Symbol<GbmDeviceDestroy> = gbm.get(b"gbm_device_destroy\0").unwrap();
+        let create_device: libloading::Symbol<GbmCreateDevice> =
+            gbm.get(b"gbm_create_device\0").unwrap();
+        let device_destroy: libloading::Symbol<GbmDeviceDestroy> =
+            gbm.get(b"gbm_device_destroy\0").unwrap();
         let bo_create: libloading::Symbol<GbmBoCreateWithModifiers> =
             gbm.get(b"gbm_bo_create_with_modifiers\0").unwrap();
-        let plane_count: libloading::Symbol<GbmBoGetI32> = gbm.get(b"gbm_bo_get_plane_count\0").unwrap();
+        let plane_count: libloading::Symbol<GbmBoGetI32> =
+            gbm.get(b"gbm_bo_get_plane_count\0").unwrap();
         let get_fd: libloading::Symbol<GbmBoGetI32> = gbm.get(b"gbm_bo_get_fd\0").unwrap();
-        let get_modifier: libloading::Symbol<GbmBoGetU64> = gbm.get(b"gbm_bo_get_modifier\0").unwrap();
+        let get_modifier: libloading::Symbol<GbmBoGetU64> =
+            gbm.get(b"gbm_bo_get_modifier\0").unwrap();
         let get_format: libloading::Symbol<GbmBoGetU32> = gbm.get(b"gbm_bo_get_format\0").unwrap();
-        let get_offset: libloading::Symbol<GbmBoPlaneU32> = gbm.get(b"gbm_bo_get_offset\0").unwrap();
-        let get_stride: libloading::Symbol<GbmBoPlaneU32> = gbm.get(b"gbm_bo_get_stride_for_plane\0").unwrap();
+        let get_offset: libloading::Symbol<GbmBoPlaneU32> =
+            gbm.get(b"gbm_bo_get_offset\0").unwrap();
+        let get_stride: libloading::Symbol<GbmBoPlaneU32> =
+            gbm.get(b"gbm_bo_get_stride_for_plane\0").unwrap();
         let bo_map: libloading::Symbol<GbmBoMap> = gbm.get(b"gbm_bo_map\0").unwrap();
         let bo_unmap: libloading::Symbol<GbmBoUnmap> = gbm.get(b"gbm_bo_unmap\0").unwrap();
         let bo_destroy: libloading::Symbol<GbmBoDestroy> = gbm.get(b"gbm_bo_destroy\0").unwrap();
@@ -153,11 +185,17 @@ fn main() {
         let mods = [modifier];
         let bo = bo_create(dev, w, h, format, mods.as_ptr(), 1);
         if bo.is_null() {
-            println!("FAIL: GBM cannot allocate {} with modifier {:#x}", kms::fourcc_str(format), modifier);
+            println!(
+                "FAIL: GBM cannot allocate {} with modifier {:#x}",
+                kms::fourcc_str(format),
+                modifier
+            );
             std::process::exit(1);
         }
         let planes = plane_count(bo);
-        let layout: Vec<(u32, u32)> = (0..planes).map(|i| (get_offset(bo, i), get_stride(bo, i))).collect();
+        let layout: Vec<(u32, u32)> = (0..planes)
+            .map(|i| (get_offset(bo, i), get_stride(bo, i)))
+            .collect();
         println!(
             "allocated {} modifier {:#018x}, planes {:?}",
             kms::fourcc_str(get_format(bo)),
@@ -167,7 +205,16 @@ fn main() {
 
         let mut stride = 0u32;
         let mut map_data: *mut c_void = std::ptr::null_mut();
-        let ptr = bo_map(bo, 0, 0, w, h, GBM_BO_TRANSFER_WRITE, &mut stride, &mut map_data);
+        let ptr = bo_map(
+            bo,
+            0,
+            0,
+            w,
+            h,
+            GBM_BO_TRANSFER_WRITE,
+            &mut stride,
+            &mut map_data,
+        );
         assert!(!ptr.is_null(), "gbm_bo_map");
         for y in 0..h {
             let row = (ptr as *mut u8).add((y * stride) as usize) as *mut u32;
@@ -184,15 +231,30 @@ fn main() {
         // --- 1. EGL import + readback ---
         lunaris_media::capture::dmabuf_caps::set_capture_render_node(Some(node.clone()));
         match lunaris_media::capture::egl_import::EglImporter::new() {
-            Ok(mut egl) => match egl.import_dmabuf_planes(fd, w, h, layout[0].1, format, layout[0].0, get_modifier(bo), aux) {
+            Ok(mut egl) => match egl.import_dmabuf_planes(
+                fd,
+                w,
+                h,
+                layout[0].1,
+                format,
+                layout[0].0,
+                get_modifier(bo),
+                aux,
+            ) {
                 Ok(bgra) => {
                     let at = |x: u32, y: u32| {
                         let i = ((y * w + x) * 4) as usize;
                         (bgra[i + 2], bgra[i + 1], bgra[i])
                     };
                     let (top, bottom) = (at(100, 100), at(100, h - 100));
-                    let good = top.0 > 240 && top.1 < 16 && top.2 < 16 && (120..=136).contains(&bottom.0);
-                    println!("EGL readback: top RGB {:?} bottom RGB {:?} -> {}", top, bottom, if good { "OK" } else { "WRONG" });
+                    let good =
+                        top.0 > 240 && top.1 < 16 && top.2 < 16 && (120..=136).contains(&bottom.0);
+                    println!(
+                        "EGL readback: top RGB {:?} bottom RGB {:?} -> {}",
+                        top,
+                        bottom,
+                        if good { "OK" } else { "WRONG" }
+                    );
                     ok &= good;
                 }
                 Err(e) => {
@@ -224,7 +286,11 @@ fn main() {
                 ok = false;
             }
             Ok(()) => {
-                println!("encoder: {} ({:?})", encoder.encoder_info().name, encoder.encoder_info().hw_type);
+                println!(
+                    "encoder: {} ({:?})",
+                    encoder.encoder_info().name,
+                    encoder.encoder_info().hw_type
+                );
                 let mut bitstream = Vec::new();
                 let mut timed = std::time::Duration::ZERO;
                 const FRAMES: u64 = 60;
@@ -250,7 +316,9 @@ fn main() {
                         timed += started.elapsed();
                     }
                     match encoded {
-                        Ok(frames) => frames.into_iter().for_each(|f| bitstream.extend_from_slice(&f.data)),
+                        Ok(frames) => frames
+                            .into_iter()
+                            .for_each(|f| bitstream.extend_from_slice(&f.data)),
                         Err(e) => {
                             println!("FAIL encode: {}", e);
                             ok = false;
@@ -263,12 +331,17 @@ fn main() {
                     timed.as_secs_f64() * 1000.0 / (FRAMES - 1) as f64
                 );
                 let log = LOG.lock().unwrap().clone();
-                let zero_copy = log.iter().any(|l| l.contains("VAAPI zero-copy: imported DMA-BUF"));
+                let zero_copy = log
+                    .iter()
+                    .any(|l| l.contains("VAAPI zero-copy: imported DMA-BUF"));
                 let refused = log.iter().any(|l| {
-                    l.contains("VAAPI cannot import the captured buffer") || l.contains("wrongly; copying captured buffers")
+                    l.contains("VAAPI cannot import the captured buffer")
+                        || l.contains("wrongly; copying captured buffers")
                 });
                 let gpu_copy = log.iter().any(|l| l.contains("VAAPI: staging surface"));
-                let readback = log.iter().any(|l| l.contains("falling back to EGL readback"));
+                let readback = log
+                    .iter()
+                    .any(|l| l.contains("falling back to EGL readback"));
                 let path = if readback {
                     "FAILED (CPU readback)"
                 } else if zero_copy && !refused {
@@ -307,7 +380,8 @@ fn decode_check(bitstream: &[u8], w: u32, h: u32) -> Result<String, String> {
         .decoder()
         .video()
         .map_err(|e| e.to_string())?;
-    dec.send_packet(&ff::Packet::copy(bitstream)).map_err(|e| e.to_string())?;
+    dec.send_packet(&ff::Packet::copy(bitstream))
+        .map_err(|e| e.to_string())?;
     let _ = dec.send_eof();
     let mut frame = ff::frame::Video::empty();
     let mut last = None;
@@ -322,9 +396,13 @@ fn decode_check(bitstream: &[u8], w: u32, h: u32) -> Result<String, String> {
     let c = |p: usize, x: u32, yy: u32| f.data(p)[(yy as usize / 2) * f.stride(p) + x as usize / 2];
     let (ty, tu, tv) = (y(100, 100), c(1, 100, 100), c(2, 100, 100));
     let (by, bu, bv) = (y(100, h - 100), c(1, 100, h - 100), c(2, 100, h - 100));
-    let msg = format!("top Y/Cb/Cr {}/{}/{} (red), bottom {}/{}/{} (grey)", ty, tu, tv, by, bu, bv);
+    let msg = format!(
+        "top Y/Cb/Cr {}/{}/{} (red), bottom {}/{}/{} (grey)",
+        ty, tu, tv, by, bu, bv
+    );
     let red_ok = tv > 200 && tu < 128 && (50..=100).contains(&ty);
-    let grey_ok = (110..=140).contains(&by) && (120..=136).contains(&bu) && (120..=136).contains(&bv);
+    let grey_ok =
+        (110..=140).contains(&by) && (120..=136).contains(&bu) && (120..=136).contains(&bv);
     if red_ok && grey_ok {
         Ok(format!("{} -> OK", msg))
     } else {

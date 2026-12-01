@@ -30,19 +30,28 @@ const IOWR: u32 = 3;
 const D: u32 = b'd' as u32;
 
 const DRM_IOCTL_GEM_CLOSE: libc::c_ulong = ioc(IOW, D, 0x09, std::mem::size_of::<GemClose>());
-const DRM_IOCTL_SET_CLIENT_CAP: libc::c_ulong = ioc(IOW, D, 0x0D, std::mem::size_of::<SetClientCap>());
-const DRM_IOCTL_PRIME_HANDLE_TO_FD: libc::c_ulong = ioc(IOWR, D, 0x2D, std::mem::size_of::<PrimeHandle>());
-const DRM_IOCTL_MODE_GETRESOURCES: libc::c_ulong = ioc(IOWR, D, 0xA0, std::mem::size_of::<CardRes>());
+const DRM_IOCTL_SET_CLIENT_CAP: libc::c_ulong =
+    ioc(IOW, D, 0x0D, std::mem::size_of::<SetClientCap>());
+const DRM_IOCTL_PRIME_HANDLE_TO_FD: libc::c_ulong =
+    ioc(IOWR, D, 0x2D, std::mem::size_of::<PrimeHandle>());
+const DRM_IOCTL_MODE_GETRESOURCES: libc::c_ulong =
+    ioc(IOWR, D, 0xA0, std::mem::size_of::<CardRes>());
 const DRM_IOCTL_MODE_GETCRTC: libc::c_ulong = ioc(IOWR, D, 0xA1, std::mem::size_of::<ModeCrtc>());
-const DRM_IOCTL_MODE_GETENCODER: libc::c_ulong = ioc(IOWR, D, 0xA6, std::mem::size_of::<GetEncoder>());
-const DRM_IOCTL_MODE_GETCONNECTOR: libc::c_ulong = ioc(IOWR, D, 0xA7, std::mem::size_of::<GetConnector>());
-const DRM_IOCTL_MODE_GETPROPERTY: libc::c_ulong = ioc(IOWR, D, 0xAA, std::mem::size_of::<GetProperty>());
-const DRM_IOCTL_MODE_GETPLANERESOURCES: libc::c_ulong = ioc(IOWR, D, 0xB5, std::mem::size_of::<GetPlaneRes>());
+const DRM_IOCTL_MODE_GETENCODER: libc::c_ulong =
+    ioc(IOWR, D, 0xA6, std::mem::size_of::<GetEncoder>());
+const DRM_IOCTL_MODE_GETCONNECTOR: libc::c_ulong =
+    ioc(IOWR, D, 0xA7, std::mem::size_of::<GetConnector>());
+const DRM_IOCTL_MODE_GETPROPERTY: libc::c_ulong =
+    ioc(IOWR, D, 0xAA, std::mem::size_of::<GetProperty>());
+const DRM_IOCTL_MODE_GETPLANERESOURCES: libc::c_ulong =
+    ioc(IOWR, D, 0xB5, std::mem::size_of::<GetPlaneRes>());
 const DRM_IOCTL_MODE_GETPLANE: libc::c_ulong = ioc(IOWR, D, 0xB6, std::mem::size_of::<GetPlane>());
-const DRM_IOCTL_MODE_OBJ_GETPROPERTIES: libc::c_ulong = ioc(IOWR, D, 0xB9, std::mem::size_of::<ObjGetProps>());
+const DRM_IOCTL_MODE_OBJ_GETPROPERTIES: libc::c_ulong =
+    ioc(IOWR, D, 0xB9, std::mem::size_of::<ObjGetProps>());
 const DRM_IOCTL_MODE_GETFB2: libc::c_ulong = ioc(IOWR, D, 0xCE, std::mem::size_of::<FbCmd2>());
 const DRM_IOCTL_WAIT_VBLANK: libc::c_ulong = ioc(IOWR, D, 0x3A, std::mem::size_of::<WaitVblank>());
-const DMA_BUF_IOCTL_SYNC: libc::c_ulong = ioc(IOW, b'b' as u32, 0, std::mem::size_of::<DmaBufSync>());
+const DMA_BUF_IOCTL_SYNC: libc::c_ulong =
+    ioc(IOW, b'b' as u32, 0, std::mem::size_of::<DmaBufSync>());
 
 const DRM_CLIENT_CAP_UNIVERSAL_PLANES: u64 = 2;
 const DRM_CLIENT_CAP_ATOMIC: u64 = 3;
@@ -270,8 +279,26 @@ fn ioctl<T>(fd: RawFd, request: libc::c_ulong, arg: &mut T) -> io::Result<()> {
 /// name outputs ("DP-2", "HDMI-A-1", "eDP-1").
 pub fn connector_type_name(kind: u32) -> &'static str {
     const NAMES: [&str; 21] = [
-        "Unknown", "VGA", "DVI-I", "DVI-D", "DVI-A", "Composite", "SVIDEO", "LVDS", "Component",
-        "DIN", "DP", "HDMI-A", "HDMI-B", "TV", "eDP", "Virtual", "DSI", "DPI", "Writeback", "SPI",
+        "Unknown",
+        "VGA",
+        "DVI-I",
+        "DVI-D",
+        "DVI-A",
+        "Composite",
+        "SVIDEO",
+        "LVDS",
+        "Component",
+        "DIN",
+        "DP",
+        "HDMI-A",
+        "HDMI-B",
+        "TV",
+        "eDP",
+        "Virtual",
+        "DSI",
+        "DPI",
+        "Writeback",
+        "SPI",
         "USB",
     ];
     NAMES.get(kind as usize).copied().unwrap_or("Unknown")
@@ -282,7 +309,13 @@ pub fn fourcc_str(fourcc: u32) -> String {
     fourcc
         .to_le_bytes()
         .iter()
-        .map(|b| if b.is_ascii_graphic() { *b as char } else { '?' })
+        .map(|b| {
+            if b.is_ascii_graphic() {
+                *b as char
+            } else {
+                '?'
+            }
+        })
         .collect()
 }
 
@@ -396,11 +429,20 @@ impl Card {
         }
         // SAFETY: fresh descriptor owned here.
         let fd = unsafe { OwnedFd::from_raw_fd(raw) };
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let minor = name.trim_start_matches("card").parse().unwrap_or(0);
-        let mut cap = SetClientCap { capability: DRM_CLIENT_CAP_UNIVERSAL_PLANES, value: 1 };
+        let mut cap = SetClientCap {
+            capability: DRM_CLIENT_CAP_UNIVERSAL_PLANES,
+            value: 1,
+        };
         let _ = ioctl(fd.as_raw_fd(), DRM_IOCTL_SET_CLIENT_CAP, &mut cap);
-        let mut cap = SetClientCap { capability: DRM_CLIENT_CAP_ATOMIC, value: 1 };
+        let mut cap = SetClientCap {
+            capability: DRM_CLIENT_CAP_ATOMIC,
+            value: 1,
+        };
         let atomic = ioctl(fd.as_raw_fd(), DRM_IOCTL_SET_CLIENT_CAP, &mut cap).is_ok();
         Ok(Card {
             fd,
@@ -422,7 +464,12 @@ impl Card {
         for _ in 0..5 {
             let mut res = CardRes::default();
             ioctl(self.raw_fd(), DRM_IOCTL_MODE_GETRESOURCES, &mut res)?;
-            let (nf, nc, nk, ne) = (res.count_fbs, res.count_crtcs, res.count_connectors, res.count_encoders);
+            let (nf, nc, nk, ne) = (
+                res.count_fbs,
+                res.count_crtcs,
+                res.count_connectors,
+                res.count_encoders,
+            );
             let mut fbs = vec![0u32; nf as usize];
             let mut crtcs = vec![0u32; nc as usize];
             let mut conns = vec![0u32; nk as usize];
@@ -433,13 +480,21 @@ impl Card {
             res.encoder_id_ptr = encs.as_mut_ptr() as u64;
             ioctl(self.raw_fd(), DRM_IOCTL_MODE_GETRESOURCES, &mut res)?;
             // Hotplug between the calls: the kernel did not fill the arrays.
-            if res.count_fbs > nf || res.count_crtcs > nc || res.count_connectors > nk || res.count_encoders > ne {
+            if res.count_fbs > nf
+                || res.count_crtcs > nc
+                || res.count_connectors > nk
+                || res.count_encoders > ne
+            {
                 continue;
             }
             crtcs.truncate(res.count_crtcs as usize);
             conns.truncate(res.count_connectors as usize);
             encs.truncate(res.count_encoders as usize);
-            return Ok(Resources { crtcs, connectors: conns, encoders: encs });
+            return Ok(Resources {
+                crtcs,
+                connectors: conns,
+                encoders: encs,
+            });
         }
         Err(io::Error::other("DRM resources kept changing"))
     }
@@ -465,13 +520,19 @@ impl Card {
     }
 
     pub fn encoder_crtc(&self, encoder_id: u32) -> io::Result<u32> {
-        let mut e = GetEncoder { encoder_id, ..Default::default() };
+        let mut e = GetEncoder {
+            encoder_id,
+            ..Default::default()
+        };
         ioctl(self.raw_fd(), DRM_IOCTL_MODE_GETENCODER, &mut e)?;
         Ok(e.crtc_id)
     }
 
     pub fn crtc(&self, id: u32) -> io::Result<CrtcInfo> {
-        let mut c = ModeCrtc { crtc_id: id, ..Default::default() };
+        let mut c = ModeCrtc {
+            crtc_id: id,
+            ..Default::default()
+        };
         ioctl(self.raw_fd(), DRM_IOCTL_MODE_GETCRTC, &mut c)?;
         let m = c.mode;
         let refresh_mhz = if m.htotal > 0 && m.vtotal > 0 && m.clock > 0 {
@@ -494,7 +555,11 @@ impl Card {
     /// (property id, value) pairs of a KMS object.
     pub fn properties(&self, obj_id: u32, obj_type: u32) -> io::Result<Vec<(u32, u64)>> {
         for _ in 0..3 {
-            let mut q = ObjGetProps { obj_id, obj_type, ..Default::default() };
+            let mut q = ObjGetProps {
+                obj_id,
+                obj_type,
+                ..Default::default()
+            };
             ioctl(self.raw_fd(), DRM_IOCTL_MODE_OBJ_GETPROPERTIES, &mut q)?;
             let n = q.count_props;
             let mut ids = vec![0u32; n as usize];
@@ -516,7 +581,10 @@ impl Card {
         if let Some(n) = self.prop_names.borrow().get(&prop_id) {
             return n.clone();
         }
-        let mut p = GetProperty { prop_id, ..Default::default() };
+        let mut p = GetProperty {
+            prop_id,
+            ..Default::default()
+        };
         let name = match ioctl(self.raw_fd(), DRM_IOCTL_MODE_GETPROPERTY, &mut p) {
             Ok(()) => {
                 let end = p.name.iter().position(|b| *b == 0).unwrap_or(p.name.len());
@@ -567,7 +635,10 @@ impl Card {
 
     /// (crtc id, fb id) of a plane.
     pub fn plane(&self, plane_id: u32) -> io::Result<(u32, u32)> {
-        let mut p = GetPlane { plane_id, ..Default::default() };
+        let mut p = GetPlane {
+            plane_id,
+            ..Default::default()
+        };
         ioctl(self.raw_fd(), DRM_IOCTL_MODE_GETPLANE, &mut p)?;
         Ok((p.crtc_id, p.fb_id))
     }
@@ -598,7 +669,9 @@ impl Card {
             return None;
         }
         for plane_id in self.cursor_plane_ids() {
-            let Ok(p) = self.named_properties(plane_id, DRM_MODE_OBJECT_PLANE) else { continue };
+            let Ok(p) = self.named_properties(plane_id, DRM_MODE_OBJECT_PLANE) else {
+                continue;
+            };
             if p.get("CRTC_ID").copied() != Some(crtc_id as u64) {
                 continue;
             }
@@ -622,7 +695,10 @@ impl Card {
 
     /// `GETFB2` and the GEM handles it returned (caller closes them).
     fn getfb2(&self, fb_id: u32) -> io::Result<FbCmd2> {
-        let mut fb = FbCmd2 { fb_id, ..Default::default() };
+        let mut fb = FbCmd2 {
+            fb_id,
+            ..Default::default()
+        };
         ioctl(self.raw_fd(), DRM_IOCTL_MODE_GETFB2, &mut fb)?;
         Ok(fb)
     }
@@ -641,12 +717,19 @@ impl Card {
     }
 
     fn layout_of(fb: &FbCmd2) -> FbLayout {
-        let n = (0..4).take_while(|&i| fb.pitches[i] != 0 || fb.handles[i] != 0).count().max(1);
+        let n = (0..4)
+            .take_while(|&i| fb.pitches[i] != 0 || fb.handles[i] != 0)
+            .count()
+            .max(1);
         FbLayout {
             width: fb.width,
             height: fb.height,
             fourcc: fb.pixel_format,
-            modifier: if fb.flags & DRM_MODE_FB_MODIFIERS != 0 { fb.modifier[0] } else { MOD_INVALID },
+            modifier: if fb.flags & DRM_MODE_FB_MODIFIERS != 0 {
+                fb.modifier[0]
+            } else {
+                MOD_INVALID
+            },
             planes: (0..n).map(|i| (fb.offsets[i], fb.pitches[i])).collect(),
             exportable: fb.handles[0] != 0,
         }
@@ -657,7 +740,12 @@ impl Card {
         if self.crtcs.borrow().is_none() {
             *self.crtcs.borrow_mut() = Some(self.resources().ok()?.crtcs);
         }
-        self.crtcs.borrow().as_ref()?.iter().position(|c| *c == crtc_id).map(|i| i as u32)
+        self.crtcs
+            .borrow()
+            .as_ref()?
+            .iter()
+            .position(|c| *c == crtc_id)
+            .map(|i| i as u32)
     }
 
     /// Block until the next vertical blank of `crtc_id`: at most one refresh
@@ -670,9 +758,16 @@ impl Card {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such CRTC"))?;
         let high = (pipe << DRM_VBLANK_HIGH_CRTC_SHIFT) & DRM_VBLANK_HIGH_CRTC_MASK;
         if (high >> DRM_VBLANK_HIGH_CRTC_SHIFT) != pipe {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, "CRTC index too large"));
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "CRTC index too large",
+            ));
         }
-        let mut w = WaitVblank { kind: DRM_VBLANK_RELATIVE | high, sequence: 1, ..Default::default() };
+        let mut w = WaitVblank {
+            kind: DRM_VBLANK_RELATIVE | high,
+            sequence: 1,
+            ..Default::default()
+        };
         ioctl(self.raw_fd(), DRM_IOCTL_WAIT_VBLANK, &mut w)
     }
 
@@ -699,13 +794,21 @@ impl Card {
         let mut planes = Vec::with_capacity(layout.planes.len());
         let mut result = Ok(());
         for (i, &(offset, pitch)) in layout.planes.iter().enumerate() {
-            let h = if fb.handles[i] != 0 { fb.handles[i] } else { fb.handles[0] };
+            let h = if fb.handles[i] != 0 {
+                fb.handles[i]
+            } else {
+                fb.handles[0]
+            };
             let index = match handle_order.iter().position(|x| *x == h) {
                 Some(idx) => idx,
                 None => {
                     // Read-only: the consumer has no business writing into
                     // the compositor's buffers.
-                    let mut prime = PrimeHandle { handle: h, flags: DRM_CLOEXEC, fd: -1 };
+                    let mut prime = PrimeHandle {
+                        handle: h,
+                        flags: DRM_CLOEXEC,
+                        fd: -1,
+                    };
                     if let Err(e) = ioctl(self.raw_fd(), DRM_IOCTL_PRIME_HANDLE_TO_FD, &mut prime) {
                         result = Err(e);
                         break;
@@ -716,13 +819,23 @@ impl Card {
                     handle_order.len() - 1
                 }
             };
-            planes.push(WirePlane { fd_index: index as u32, offset, stride: pitch });
+            planes.push(WirePlane {
+                fd_index: index as u32,
+                offset,
+                stride: pitch,
+            });
         }
         // The DMA-BUFs keep the buffers alive; the handles are not needed.
         self.close_handles(&fb);
         result?;
         let buffer_id = fds.first().map(fd_inode).unwrap_or(0);
-        Ok(ExportedFb { layout, fds, planes, buffer_id, fb_id })
+        Ok(ExportedFb {
+            layout,
+            fds,
+            planes,
+            buffer_id,
+            fb_id,
+        })
     }
 
     /// Read a (linear, 32-bit) cursor framebuffer into straight-alpha RGBA,
@@ -754,11 +867,22 @@ pub fn read_cursor_buffer(exported: &ExportedFb) -> Option<CursorPicture> {
         let fd = exported.fds[0].as_raw_fd();
         // SAFETY: read-only shared mapping of a DMA-BUF we own, `len` bytes
         // (bounded above); unmapped below on every path.
-        let map = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_SHARED, fd, 0) };
+        let map = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ,
+                libc::MAP_SHARED,
+                fd,
+                0,
+            )
+        };
         if map == libc::MAP_FAILED {
             return None;
         }
-        let mut sync = DmaBufSync { flags: DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ };
+        let mut sync = DmaBufSync {
+            flags: DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ,
+        };
         let _ = ioctl(fd, DMA_BUF_IOCTL_SYNC, &mut sync);
         // One bulk copy into ordinary memory first: the buffer usually lives
         // in uncached VRAM, where the per-byte reads of `convert_cursor`
@@ -768,7 +892,9 @@ pub fn read_cursor_buffer(exported: &ExportedFb) -> Option<CursorPicture> {
         // SAFETY: the mapping is `len` bytes long and stays mapped until the
         // munmap below; `bytes` is a distinct allocation of the same length.
         unsafe { std::ptr::copy_nonoverlapping(map as *const u8, bytes.as_mut_ptr(), len) };
-        let mut sync = DmaBufSync { flags: DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ };
+        let mut sync = DmaBufSync {
+            flags: DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ,
+        };
         let _ = ioctl(fd, DMA_BUF_IOCTL_SYNC, &mut sync);
         // SAFETY: unmapping the mapping created above.
         unsafe { libc::munmap(map, len) };
@@ -791,7 +917,13 @@ pub fn fd_inode(fd: &OwnedFd) -> u64 {
 /// Convert a 32-bit cursor (KMS planes use premultiplied alpha) into
 /// straight-alpha RGBA, trimming fully transparent right/bottom margins (the
 /// image origin stays where the plane is). Pure; `src` starts at plane 0.
-pub fn convert_cursor(src: &[u8], width: u32, height: u32, pitch: u32, fourcc: u32) -> Option<CursorPicture> {
+pub fn convert_cursor(
+    src: &[u8],
+    width: u32,
+    height: u32,
+    pitch: u32,
+    fourcc: u32,
+) -> Option<CursorPicture> {
     let (has_alpha, bgr) = match fourcc {
         FOURCC_ARGB8888 => (true, true),
         FOURCC_XRGB8888 => (false, true),
@@ -809,7 +941,11 @@ pub fn convert_cursor(src: &[u8], width: u32, height: u32, pitch: u32, fourcc: u
     for y in 0..h {
         for x in 0..w {
             let s = &src[y * pitch + x * 4..y * pitch + x * 4 + 4];
-            let (r, g, b) = if bgr { (s[2], s[1], s[0]) } else { (s[0], s[1], s[2]) };
+            let (r, g, b) = if bgr {
+                (s[2], s[1], s[0])
+            } else {
+                (s[0], s[1], s[2])
+            };
             let a = if has_alpha { s[3] } else { 255 };
             let unpremul = |c: u8| -> u8 {
                 if a == 0 || a == 255 {
@@ -830,7 +966,11 @@ pub fn convert_cursor(src: &[u8], width: u32, height: u32, pitch: u32, fourcc: u
         }
     }
     if !any {
-        return Some(CursorPicture { width: 0, height: 0, rgba: Vec::new() });
+        return Some(CursorPicture {
+            width: 0,
+            height: 0,
+            rgba: Vec::new(),
+        });
     }
     let (tw, th) = (max_x + 1, max_y + 1);
     let mut out = Vec::with_capacity(tw * th * 4);
@@ -840,7 +980,11 @@ pub fn convert_cursor(src: &[u8], width: u32, height: u32, pitch: u32, fourcc: u
     if tw as u32 > MAX_CURSOR_SIDE || th as u32 > MAX_CURSOR_SIDE {
         return None;
     }
-    Some(CursorPicture { width: tw as u32, height: th as u32, rgba: out })
+    Some(CursorPicture {
+        width: tw as u32,
+        height: th as u32,
+        rgba: out,
+    })
 }
 
 // --- Enumeration -------------------------------------------------------------
@@ -853,7 +997,9 @@ pub fn card_paths(dev_dir: &Path) -> Vec<PathBuf> {
                 .filter(|e| {
                     let n = e.file_name();
                     let n = n.to_string_lossy();
-                    n.starts_with("card") && n[4..].chars().all(|c| c.is_ascii_digit()) && n.len() > 4
+                    n.starts_with("card")
+                        && n[4..].chars().all(|c| c.is_ascii_digit())
+                        && n.len() > 4
                 })
                 .map(|e| e.path())
                 .collect()
@@ -861,7 +1007,12 @@ pub fn card_paths(dev_dir: &Path) -> Vec<PathBuf> {
         .unwrap_or_default();
     paths.sort_by_key(|p| {
         p.file_name()
-            .and_then(|n| n.to_string_lossy().trim_start_matches("card").parse::<u32>().ok())
+            .and_then(|n| {
+                n.to_string_lossy()
+                    .trim_start_matches("card")
+                    .parse::<u32>()
+                    .ok()
+            })
             .unwrap_or(u32::MAX)
     });
     paths
@@ -907,11 +1058,17 @@ pub fn card_displays(card: &Card) -> io::Result<Vec<WireDisplay>> {
     let res = card.resources()?;
     let mut out = Vec::new();
     for &conn_id in &res.connectors {
-        let Ok(conn) = card.connector(conn_id) else { continue };
+        let Ok(conn) = card.connector(conn_id) else {
+            continue;
+        };
         if !conn.connected || conn.kind == DRM_MODE_CONNECTOR_WRITEBACK {
             continue;
         }
-        let mut crtc_id = if conn.encoder_id != 0 { card.encoder_crtc(conn.encoder_id).unwrap_or(0) } else { 0 };
+        let mut crtc_id = if conn.encoder_id != 0 {
+            card.encoder_crtc(conn.encoder_id).unwrap_or(0)
+        } else {
+            0
+        };
         if crtc_id == 0 && card.atomic {
             crtc_id = card
                 .named_properties(conn_id, 0xc0c0_c0c0)
@@ -922,7 +1079,9 @@ pub fn card_displays(card: &Card) -> io::Result<Vec<WireDisplay>> {
         if crtc_id == 0 {
             continue;
         }
-        let Ok(crtc) = card.crtc(crtc_id) else { continue };
+        let Ok(crtc) = card.crtc(crtc_id) else {
+            continue;
+        };
         if !crtc.mode_valid || crtc.width == 0 || crtc.height == 0 {
             continue;
         }
@@ -948,7 +1107,10 @@ pub fn card_displays(card: &Card) -> io::Result<Vec<WireDisplay>> {
 /// Result of sampling one display.
 #[derive(Debug)]
 pub enum Grab {
-    Frame { fb: ExportedFb, crop: (u32, u32, u32, u32) },
+    Frame {
+        fb: ExportedFb,
+        crop: (u32, u32, u32, u32),
+    },
     /// CRTC lit but without a framebuffer, or inactive (screen off).
     NoFramebuffer,
     /// CRTC gone or no longer has a mode.
@@ -974,7 +1136,10 @@ pub fn grab(card: &Card, crtc_id: u32) -> io::Result<Grab> {
     let y = crtc.y.min(fh.saturating_sub(1));
     let w = crtc.width.min(fw - x).max(1);
     let h = crtc.height.min(fh - y).max(1);
-    Ok(Grab::Frame { fb, crop: (x, y, w, h) })
+    Ok(Grab::Frame {
+        fb,
+        crop: (x, y, w, h),
+    })
 }
 
 #[cfg(test)]
@@ -1013,17 +1178,29 @@ mod tests {
         assert_eq!(connector_type_name(11), "HDMI-A");
         assert_eq!(connector_type_name(14), "eDP");
         assert_eq!(connector_type_name(999), "Unknown");
-        let c = ConnectorInfo { kind: 11, kind_id: 2, ..Default::default() };
+        let c = ConnectorInfo {
+            kind: 11,
+            kind_id: 2,
+            ..Default::default()
+        };
         assert_eq!(c.name(), "HDMI-A-2");
         assert_eq!(fourcc_str(FOURCC_XRGB8888), "XR24");
     }
 
     fn fake_sysfs(tag: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("lunaris-sysfs-{}-{}", tag, std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("lunaris-sysfs-{}-{}", tag, std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        for (card, nodes) in [("card0", vec!["card0", "renderD130"]), ("card2", vec!["card2", "renderD129"]), ("card1", vec!["card1"])] {
+        for (card, nodes) in [
+            ("card0", vec!["card0", "renderD130"]),
+            ("card2", vec!["card2", "renderD129"]),
+            ("card1", vec!["card1"]),
+        ] {
             for n in nodes {
-                std::fs::create_dir_all(root.join("class/drm").join(card).join("device/drm").join(n)).unwrap();
+                std::fs::create_dir_all(
+                    root.join("class/drm").join(card).join("device/drm").join(n),
+                )
+                .unwrap();
             }
         }
         root
@@ -1032,8 +1209,14 @@ mod tests {
     #[test]
     fn render_node_mapping_from_sysfs() {
         let root = fake_sysfs("map");
-        assert_eq!(render_node_for_card(&root, "card2").as_deref(), Some("/dev/dri/renderD129"));
-        assert_eq!(render_node_for_card(&root, "card0").as_deref(), Some("/dev/dri/renderD130"));
+        assert_eq!(
+            render_node_for_card(&root, "card2").as_deref(),
+            Some("/dev/dri/renderD129")
+        );
+        assert_eq!(
+            render_node_for_card(&root, "card0").as_deref(),
+            Some("/dev/dri/renderD130")
+        );
         assert_eq!(render_node_for_card(&root, "card1"), None);
         assert_eq!(render_node_for_card(&root, "card9"), None);
         assert_eq!(render_node_for_card(&root, "../card2"), None);

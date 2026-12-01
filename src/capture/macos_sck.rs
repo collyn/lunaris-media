@@ -52,18 +52,25 @@ pub(crate) fn shareable_content() -> Result<Retained<SCShareableContent>, MediaE
 }
 
 /// Runs a ScreenCaptureKit call that reports through a completion handler.
-pub(crate) fn wait_completion(call: impl FnOnce(&block2::DynBlock<dyn Fn(*mut NSError)>)) -> Result<(), MediaError> {
+pub(crate) fn wait_completion(
+    call: impl FnOnce(&block2::DynBlock<dyn Fn(*mut NSError)>),
+) -> Result<(), MediaError> {
     let (tx, rx) = mpsc::channel::<Handed<Option<String>>>();
     let tx = Mutex::new(tx);
     let block = RcBlock::new(move |err: *mut NSError| {
-        let answer = if err.is_null() { None } else { Some(ns_error(err)) };
+        let answer = if err.is_null() {
+            None
+        } else {
+            Some(ns_error(err))
+        };
         let _ = tx.lock().map(|tx| tx.send(Handed(answer)));
     });
     call(&block);
     match rx.recv_timeout(SCK_TIMEOUT) {
         Ok(Handed(None)) => Ok(()),
         Ok(Handed(Some(e))) => Err(MediaError::CaptureError(format!("ScreenCaptureKit: {e}"))),
-        Err(_) => Err(MediaError::CaptureError("ScreenCaptureKit did not answer".into())),
+        Err(_) => Err(MediaError::CaptureError(
+            "ScreenCaptureKit did not answer".into(),
+        )),
     }
 }
-
