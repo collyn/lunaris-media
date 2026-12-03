@@ -4,6 +4,7 @@
 //! position and shape. The factory function [`create_cursor_capture`] selects
 //! the appropriate backend for the current platform.
 
+mod invert;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "macos")]

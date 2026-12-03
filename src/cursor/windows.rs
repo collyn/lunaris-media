@@ -300,65 +300,11 @@ fn draw_icon_to_bgra(icon: HICON, width: u32, height: u32, background: [u8; 3]) 
 fn rendered_icon_to_rgba(icon: HICON, width: u32, height: u32) -> Option<Vec<u8>> {
     let black = draw_icon_to_bgra(icon, width, height, [0, 0, 0])?;
     let white = draw_icon_to_bgra(icon, width, height, [255, 255, 255])?;
-    if black.len() != white.len() || black.len() != (width * height * 4) as usize {
-        return None;
-    }
-
-    let mut rgba = Vec::with_capacity(black.len());
-    let mut has_visible_pixel = false;
-    for (black_px, white_px) in black.chunks_exact(4).zip(white.chunks_exact(4)) {
-        let black_r = black_px[2] as u16;
-        let black_g = black_px[1] as u16;
-        let black_b = black_px[0] as u16;
-        let white_r = white_px[2] as u16;
-        let white_g = white_px[1] as u16;
-        let white_b = white_px[0] as u16;
-
-        let max_background_delta = white_r
-            .saturating_sub(black_r)
-            .max(white_g.saturating_sub(black_g))
-            .max(white_b.saturating_sub(black_b));
-        let alpha = 255u16.saturating_sub(max_background_delta).min(255) as u8;
-        if alpha == 0 {
-            rgba.extend_from_slice(&[0, 0, 0, 0]);
-            continue;
-        }
-
-        has_visible_pixel = true;
-        let alpha_u16 = alpha as u16;
-        let red = ((black_r * 255 + alpha_u16 / 2) / alpha_u16).min(255) as u8;
-        let green = ((black_g * 255 + alpha_u16 / 2) / alpha_u16).min(255) as u8;
-        let blue = ((black_b * 255 + alpha_u16 / 2) / alpha_u16).min(255) as u8;
-        rgba.extend_from_slice(&[red, green, blue, alpha]);
-    }
-
-    has_visible_pixel.then_some(rgba)
+    super::invert::rgba_from_black_and_white(&black, &white, width, height)
 }
 
 fn mask_bitmap_to_rgba(mask_bgra: &[u8], width: u32, height: u32) -> Vec<u8> {
-    let cursor_height = height / 2;
-    let row_len = (width * 4) as usize;
-    let mut rgba = vec![0u8; (width * cursor_height * 4) as usize];
-
-    for y in 0..cursor_height as usize {
-        let and_row = &mask_bgra[y * row_len..(y + 1) * row_len];
-        let xor_row_start = (y + cursor_height as usize) * row_len;
-        let xor_row = &mask_bgra[xor_row_start..xor_row_start + row_len];
-        for x in 0..width as usize {
-            let and_value = and_row[x * 4];
-            let xor_value = xor_row[x * 4];
-            let out = (y * width as usize + x) * 4;
-            if and_value > 0 && xor_value == 0 {
-                rgba[out + 3] = 0;
-            } else if xor_value > 0 {
-                rgba[out..out + 4].copy_from_slice(&[255, 255, 255, 255]);
-            } else {
-                rgba[out..out + 4].copy_from_slice(&[0, 0, 0, 255]);
-            }
-        }
-    }
-
-    rgba
+    super::invert::rgba_from_and_xor_masks(mask_bgra, width, height)
 }
 
 fn cursor_image_from_handle(handle: HCURSOR) -> Option<CursorImage> {
