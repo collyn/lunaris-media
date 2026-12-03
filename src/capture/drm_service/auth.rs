@@ -6,7 +6,11 @@
 //! 1. `SO_PEERCRED`: the peer's uid must be root or the uid of the **active
 //!    graphical session on seat0** (logind; read through libsystemd /
 //!    libelogind like `sd_seat_get_active`, with a parser of logind's runtime
-//!    files as fallback).
+//!    files as fallback). While the **login screen** (a greeter session) is
+//!    shown instead, every user with a graphical session on seat0 may see
+//!    it and type into it (as with RustDesk): someone who locked the screen
+//!    and then chose "switch user" can still be reached and log back in.
+//!    Another user's session being shown still refuses everyone else.
 //! 2. The peer's executable (`/proc/<pid>/exe`, compared by device+inode, so
 //!    renames and symlinks do not matter) must be the service's own binary or
 //!    an allow-listed path; every allow-listed file and all its parent
@@ -73,11 +77,42 @@ pub struct Policy {
     pub allowed_appimages: Vec<String>,
 }
 
+/// What seat0 shows, as far as who may capture it is concerned.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeatView {
+    /// Users who may receive the screen: the shown session's user, or while
+    /// the login screen shows, everyone with a graphical session on seat0.
+    pub allowed: Vec<u32>,
+    /// The login screen (a greeter session) is shown.
+    pub login_screen: bool,
+}
+
+impl SeatView {
+    /// `uid`'s own session is shown.
+    pub fn user(uid: u32) -> SeatView {
+        SeatView {
+            allowed: vec![uid],
+            login_screen: false,
+        }
+    }
+
+    /// The login screen is shown; `users` have sessions behind it.
+    pub fn login_screen(users: &[u32]) -> SeatView {
+        let mut allowed = users.to_vec();
+        allowed.sort_unstable();
+        allowed.dedup();
+        SeatView {
+            allowed,
+            login_screen: true,
+        }
+    }
+}
+
 /// Why a peer was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Deny {
     NoActiveSession,
-    NotActiveUser { uid: u32, active: u32 },
+    NotShownUser { uid: u32 },
     Traced,
     Preload,
     EnvironmentUnreadable,
@@ -89,10 +124,15 @@ pub enum Deny {
 impl std::fmt::Display for Deny {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Deny::NoActiveSession => write!(f, "no active graphical session on seat0"),
-            Deny::NotActiveUser { uid, active } => {
-                write!(f, "uid {} is not the active session's user (uid {})", uid, active)
-            }
+            Deny::NoActiveSession => write!(
+                f,
+                "no graphical session of a user (or login screen with one behind it) is shown on seat0"
+            ),
+            Deny::NotShownUser { uid } => write!(
+                f,
+                "uid {} is neither the shown session's user nor, while the login screen shows, a user with a session on seat0",
+                uid
+            ),
             Deny::Traced => write!(f, "the process is being traced"),
             Deny::Preload => write!(
                 f,
@@ -109,23 +149,24 @@ impl std::fmt::Display for Deny {
     }
 }
 
-/// The decision (pure). `active_uid` is the uid of the active graphical
-/// session on seat0, if any.
-pub fn authorize(peer: &PeerFacts, active_uid: Option<u32>, policy: &Policy) -> Result<(), Deny> {
+/// Whether `uid` may see what seat0 shows now.
+fn shown_to(uid: u32, view: &SeatView) -> Result<(), Deny> {
+    if view.allowed.is_empty() {
+        Err(Deny::NoActiveSession)
+    } else if view.allowed.contains(&uid) {
+        Ok(())
+    } else {
+        Err(Deny::NotShownUser { uid })
+    }
+}
+
+/// The decision (pure). `view` is what seat0 shows ([`seat_view`]).
+pub fn authorize(peer: &PeerFacts, view: &SeatView, policy: &Policy) -> Result<(), Deny> {
     if peer.uid == 0 {
         // Root can open the DRM devices itself; nothing to protect.
         return Ok(());
     }
-    match active_uid {
-        None => return Err(Deny::NoActiveSession),
-        Some(active) if active != peer.uid => {
-            return Err(Deny::NotActiveUser {
-                uid: peer.uid,
-                active,
-            })
-        }
-        Some(_) => {}
-    }
+    shown_to(peer.uid, view)?;
     if peer.traced {
         return Err(Deny::Traced);
     }
@@ -154,19 +195,15 @@ pub fn authorize(peer: &PeerFacts, active_uid: Option<u32>, policy: &Policy) -> 
 }
 
 /// Re-check of a connected peer while streaming: only what can change.
-pub fn still_allowed(peer: &PeerFacts, active_uid: Option<u32>) -> Result<(), Deny> {
+pub fn still_allowed(peer: &PeerFacts, view: &SeatView) -> Result<(), Deny> {
     if peer.uid == 0 {
         return Ok(());
     }
-    match active_uid {
-        None => Err(Deny::NoActiveSession),
-        Some(active) if active != peer.uid => Err(Deny::NotActiveUser {
-            uid: peer.uid,
-            active,
-        }),
-        Some(_) if peer.traced => Err(Deny::Traced),
-        Some(_) => Ok(()),
+    shown_to(peer.uid, view)?;
+    if peer.traced {
+        return Err(Deny::Traced);
     }
+    Ok(())
 }
 
 // --- Trusted paths -------------------------------------------------------------
@@ -450,10 +487,41 @@ pub struct SessionInfo {
     pub state: String,
 }
 
+fn is_graphical(session: &SessionInfo) -> bool {
+    matches!(session.kind.as_str(), "wayland" | "x11" | "mir")
+}
+
+/// Whether the session is a login screen (LightDM's, GDM's, SDDM's greeter).
+pub fn is_login_screen(session: &SessionInfo) -> bool {
+    session.class == "greeter"
+}
+
+/// What seat0 shows (pure): `active` is the active session, `sessions` all
+/// sessions of the seat.
+pub fn seat_view(active: Option<&SessionInfo>, sessions: &[SessionInfo]) -> SeatView {
+    let Some(active) = active else {
+        return SeatView::default();
+    };
+    if let Some(uid) = graphical_uid(active) {
+        return SeatView::user(uid);
+    }
+    if is_login_screen(active) {
+        let users: Vec<u32> = sessions
+            .iter()
+            .filter(|s| is_graphical(s) && s.class == "user")
+            .filter_map(|s| s.uid)
+            .collect();
+        if !users.is_empty() {
+            return SeatView::login_screen(&users);
+        }
+    }
+    SeatView::default()
+}
+
 /// The uid that may capture: the active session's user when the session is
 /// a graphical user session that is active.
 pub fn graphical_uid(session: &SessionInfo) -> Option<u32> {
-    let graphical = matches!(session.kind.as_str(), "wayland" | "x11" | "mir");
+    let graphical = is_graphical(session);
     let user = session.class == "user" || session.class.is_empty();
     let active = session.state == "active" || session.state.is_empty();
     if graphical && user && active {
@@ -475,6 +543,13 @@ pub fn parse_seat_active(text: &str) -> Option<String> {
     kv(text, "ACTIVE").filter(|s| !s.is_empty())
 }
 
+/// `SESSIONS` ids from logind's seat file.
+pub fn parse_seat_sessions(text: &str) -> Vec<String> {
+    kv(text, "SESSIONS")
+        .map(|v| v.split_whitespace().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
 /// Session facts from logind's session file.
 pub fn parse_session_file(text: &str) -> SessionInfo {
     SessionInfo {
@@ -492,10 +567,19 @@ type SdSeatGetActive = unsafe extern "C" fn(
 ) -> libc::c_int;
 type SdSessionGetStr =
     unsafe extern "C" fn(*const libc::c_char, *mut *mut libc::c_char) -> libc::c_int;
+type SdSeatGetSessions = unsafe extern "C" fn(
+    *const libc::c_char,
+    *mut *mut *mut libc::c_char,
+    *mut *mut libc::uid_t,
+    *mut libc::c_uint,
+) -> libc::c_int;
+type SdSessionGetUid = unsafe extern "C" fn(*const libc::c_char, *mut libc::uid_t) -> libc::c_int;
 
 struct SdLogin {
     _lib: libloading::Library,
     seat_get_active: SdSeatGetActive,
+    seat_get_sessions: SdSeatGetSessions,
+    session_get_uid: SdSessionGetUid,
     session_get_type: SdSessionGetStr,
     session_get_class: SdSessionGetStr,
     session_get_state: SdSessionGetStr,
@@ -514,6 +598,9 @@ impl SdLogin {
             let loaded = unsafe {
                 (|| -> Result<SdLogin, libloading::Error> {
                     let seat_get_active = *lib.get::<SdSeatGetActive>(b"sd_seat_get_active\0")?;
+                    let seat_get_sessions =
+                        *lib.get::<SdSeatGetSessions>(b"sd_seat_get_sessions\0")?;
+                    let session_get_uid = *lib.get::<SdSessionGetUid>(b"sd_session_get_uid\0")?;
                     let session_get_type = *lib.get::<SdSessionGetStr>(b"sd_session_get_type\0")?;
                     let session_get_class =
                         *lib.get::<SdSessionGetStr>(b"sd_session_get_class\0")?;
@@ -521,6 +608,8 @@ impl SdLogin {
                         *lib.get::<SdSessionGetStr>(b"sd_session_get_state\0")?;
                     Ok(SdLogin {
                         seat_get_active,
+                        seat_get_sessions,
+                        session_get_uid,
                         session_get_type,
                         session_get_class,
                         session_get_state,
@@ -552,6 +641,54 @@ impl SdLogin {
         s
     }
 
+    fn session(&self, id: &std::ffi::CStr) -> SessionInfo {
+        let mut uid: libc::uid_t = 0;
+        // SAFETY: valid session string and out-parameter.
+        let ret = unsafe { (self.session_get_uid)(id.as_ptr(), &mut uid) };
+        SessionInfo {
+            uid: (ret >= 0).then_some(uid),
+            kind: self.string(self.session_get_type, id),
+            class: self.string(self.session_get_class, id),
+            state: self.string(self.session_get_state, id),
+        }
+    }
+
+    /// Every session of the seat.
+    fn sessions(&self, seat: &str) -> Vec<SessionInfo> {
+        let Ok(seat) = std::ffi::CString::new(seat) else {
+            return Vec::new();
+        };
+        let mut ids: *mut *mut libc::c_char = std::ptr::null_mut();
+        // SAFETY: valid seat string; the uid array is not asked for (NULL).
+        let n = unsafe {
+            (self.seat_get_sessions)(
+                seat.as_ptr(),
+                &mut ids,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        if n < 0 || ids.is_null() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        // SAFETY: `ids` is a NULL-terminated array of `n` malloc'd strings,
+        // itself malloc'd; each is read and freed, then the array.
+        unsafe {
+            for i in 0..n as usize {
+                let p = *ids.add(i);
+                if p.is_null() {
+                    break;
+                }
+                let id = std::ffi::CStr::from_ptr(p).to_owned();
+                libc::free(p as *mut libc::c_void);
+                out.push(self.session(&id));
+            }
+            libc::free(ids as *mut libc::c_void);
+        }
+        out
+    }
+
     fn active(&self, seat: &str) -> Option<SessionInfo> {
         let seat = std::ffi::CString::new(seat).ok()?;
         let mut session: *mut libc::c_char = std::ptr::null_mut();
@@ -579,9 +716,7 @@ fn sd_login() -> Option<&'static SdLogin> {
     SD.get_or_init(SdLogin::load).as_ref()
 }
 
-fn active_session_from_files() -> Option<SessionInfo> {
-    let seat = std::fs::read_to_string("/run/systemd/seats/seat0").ok()?;
-    let id = parse_seat_active(&seat)?;
+fn session_from_file(id: &str) -> Option<SessionInfo> {
     if id.contains('/') || id.contains("..") {
         return None;
     }
@@ -589,28 +724,69 @@ fn active_session_from_files() -> Option<SessionInfo> {
     Some(parse_session_file(&text))
 }
 
-/// The active graphical session's user on seat0, uncached.
-pub fn query_active_uid() -> Option<u32> {
-    let session = match sd_login() {
-        Some(sd) => sd.active("seat0"),
-        None => active_session_from_files(),
-    }?;
-    graphical_uid(&session)
+/// The active session and all sessions of seat0, from logind's files.
+fn seat_from_files() -> (Option<SessionInfo>, Vec<SessionInfo>) {
+    let Ok(seat) = std::fs::read_to_string("/run/systemd/seats/seat0") else {
+        return (None, Vec::new());
+    };
+    let active = parse_seat_active(&seat).and_then(|id| session_from_file(&id));
+    let sessions = parse_seat_sessions(&seat)
+        .iter()
+        .filter_map(|id| session_from_file(id))
+        .collect();
+    (active, sessions)
 }
 
-/// [`query_active_uid`] cached for `ttl` (several checks per second
-/// otherwise each reread logind's state).
-pub fn active_uid_cached(ttl: Duration) -> Option<u32> {
-    static CACHE: Mutex<Option<(Instant, Option<u32>)>> = Mutex::new(None);
-    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, uid)) = *guard {
-        if at.elapsed() < ttl {
-            return uid;
+/// What seat0 shows, uncached.
+pub fn query_seat_view() -> SeatView {
+    match sd_login() {
+        Some(sd) => {
+            let active = sd.active("seat0");
+            // The other sessions matter only behind a login screen.
+            let sessions = match &active {
+                Some(a) if is_login_screen(a) => sd.sessions("seat0"),
+                _ => Vec::new(),
+            };
+            seat_view(active.as_ref(), &sessions)
+        }
+        None => {
+            let (active, sessions) = seat_from_files();
+            seat_view(active.as_ref(), &sessions)
         }
     }
-    let uid = query_active_uid();
-    *guard = Some((Instant::now(), uid));
-    uid
+}
+
+/// The active graphical session's user on seat0, uncached.
+pub fn query_active_uid() -> Option<u32> {
+    let view = query_seat_view();
+    (!view.login_screen)
+        .then(|| view.allowed.first().copied())
+        .flatten()
+}
+
+/// Whether seat0 shows the login screen (a greeter session), uncached. Any
+/// user may ask (logind's state is world-readable).
+pub fn login_screen_shown() -> bool {
+    let active = match sd_login() {
+        Some(sd) => sd.active("seat0"),
+        None => seat_from_files().0,
+    };
+    active.as_ref().is_some_and(is_login_screen)
+}
+
+/// [`query_seat_view`] cached for `ttl` (several checks per second
+/// otherwise each reread logind's state).
+pub fn seat_view_cached(ttl: Duration) -> SeatView {
+    static CACHE: Mutex<Option<(Instant, SeatView)>> = Mutex::new(None);
+    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, view)) = &*guard {
+        if at.elapsed() < ttl {
+            return view.clone();
+        }
+    }
+    let view = query_seat_view();
+    *guard = Some((Instant::now(), view.clone()));
+    view
 }
 
 /// Rate-limits refusal logs per (uid, reason) so a misbehaving client
@@ -682,7 +858,10 @@ mod tests {
 
     #[test]
     fn active_user_with_the_agent_binary_is_allowed() {
-        assert_eq!(authorize(&peer(1000, AGENT), Some(1000), &policy()), Ok(()));
+        assert_eq!(
+            authorize(&peer(1000, AGENT), &SeatView::user(1000), &policy()),
+            Ok(())
+        );
     }
 
     #[test]
@@ -693,21 +872,18 @@ mod tests {
             exe: None,
             ..Default::default()
         };
-        assert_eq!(authorize(&p, None, &policy()), Ok(()));
-        assert_eq!(still_allowed(&p, None), Ok(()));
+        assert_eq!(authorize(&p, &SeatView::default(), &policy()), Ok(()));
+        assert_eq!(still_allowed(&p, &SeatView::default()), Ok(()));
     }
 
     #[test]
     fn other_users_and_no_session_are_refused() {
         assert_eq!(
-            authorize(&peer(1001, AGENT), Some(1000), &policy()),
-            Err(Deny::NotActiveUser {
-                uid: 1001,
-                active: 1000
-            })
+            authorize(&peer(1001, AGENT), &SeatView::user(1000), &policy()),
+            Err(Deny::NotShownUser { uid: 1001 })
         );
         assert_eq!(
-            authorize(&peer(1000, AGENT), None, &policy()),
+            authorize(&peer(1000, AGENT), &SeatView::default(), &policy()),
             Err(Deny::NoActiveSession)
         );
     }
@@ -715,31 +891,43 @@ mod tests {
     #[test]
     fn foreign_binaries_are_refused() {
         assert_eq!(
-            authorize(&peer(1000, OTHER), Some(1000), &policy()),
+            authorize(&peer(1000, OTHER), &SeatView::user(1000), &policy()),
             Err(Deny::ExeNotAllowed)
         );
         let mut p = peer(1000, OTHER);
         p.exe = None;
-        assert_eq!(authorize(&p, Some(1000), &policy()), Err(Deny::UnknownExe));
+        assert_eq!(
+            authorize(&p, &SeatView::user(1000), &policy()),
+            Err(Deny::UnknownExe)
+        );
     }
 
     #[test]
     fn preload_and_tracing_are_refused() {
         let mut p = peer(1000, AGENT);
         p.preload = true;
-        assert_eq!(authorize(&p, Some(1000), &policy()), Err(Deny::Preload));
+        assert_eq!(
+            authorize(&p, &SeatView::user(1000), &policy()),
+            Err(Deny::Preload)
+        );
         let mut p = peer(1000, AGENT);
         p.library_path = true;
-        assert_eq!(authorize(&p, Some(1000), &policy()), Err(Deny::Preload));
+        assert_eq!(
+            authorize(&p, &SeatView::user(1000), &policy()),
+            Err(Deny::Preload)
+        );
         let mut p = peer(1000, AGENT);
         p.traced = true;
-        assert_eq!(authorize(&p, Some(1000), &policy()), Err(Deny::Traced));
-        assert_eq!(still_allowed(&p, Some(1000)), Err(Deny::Traced));
+        assert_eq!(
+            authorize(&p, &SeatView::user(1000), &policy()),
+            Err(Deny::Traced)
+        );
+        assert_eq!(still_allowed(&p, &SeatView::user(1000)), Err(Deny::Traced));
         // An environment the service cannot read is refused, and says so.
         let mut p = peer(1000, AGENT);
         (p.environ_unreadable, p.preload, p.library_path) = (true, true, true);
         assert_eq!(
-            authorize(&p, Some(1000), &policy()),
+            authorize(&p, &SeatView::user(1000), &policy()),
             Err(Deny::EnvironmentUnreadable)
         );
         assert!(Deny::EnvironmentUnreadable
@@ -753,16 +941,19 @@ mod tests {
         let mut p = peer(1000, OTHER);
         p.appimage = Some("/opt/lunaris-agent/lunaris-agent.AppImage".into());
         assert_eq!(
-            authorize(&p, Some(1000), &policy()),
+            authorize(&p, &SeatView::user(1000), &policy()),
             Err(Deny::ExeNotAllowed)
         );
         // An executable root cannot stat (an AppImage's FUSE mount): refused.
         p.exe = None;
-        assert_eq!(authorize(&p, Some(1000), &policy()), Err(Deny::UnknownExe));
+        assert_eq!(
+            authorize(&p, &SeatView::user(1000), &policy()),
+            Err(Deny::UnknownExe)
+        );
         // The allowed binary is admitted whatever APPIMAGE says.
         let mut p = peer(1000, AGENT);
         p.appimage = Some("/home/u/evil.AppImage".into());
-        assert_eq!(authorize(&p, Some(1000), &policy()), Ok(()));
+        assert_eq!(authorize(&p, &SeatView::user(1000), &policy()), Ok(()));
     }
 
     #[test]
@@ -791,9 +982,67 @@ mod tests {
     #[test]
     fn session_switch_stops_a_connected_peer() {
         let p = peer(1000, AGENT);
-        assert_eq!(still_allowed(&p, Some(1000)), Ok(()));
-        assert!(still_allowed(&p, Some(1001)).is_err());
-        assert!(still_allowed(&p, None).is_err());
+        assert_eq!(still_allowed(&p, &SeatView::user(1000)), Ok(()));
+        assert!(still_allowed(&p, &SeatView::user(1001)).is_err());
+        assert!(still_allowed(&p, &SeatView::default()).is_err());
+    }
+
+    fn session(uid: u32, kind: &str, class: &str, state: &str) -> SessionInfo {
+        SessionInfo {
+            uid: Some(uid),
+            kind: kind.into(),
+            class: class.into(),
+            state: state.into(),
+        }
+    }
+
+    #[test]
+    fn the_login_screen_is_shown_to_users_with_a_session_behind_it() {
+        let me = session(1000, "x11", "user", "online");
+        let other = session(1001, "wayland", "user", "online");
+        let tty = session(1002, "tty", "user", "online");
+        let greeter = session(113, "x11", "greeter", "active");
+        let sessions = [me.clone(), other.clone(), tty.clone(), greeter.clone()];
+
+        let view = seat_view(Some(&greeter), &sessions);
+        assert_eq!(view, SeatView::login_screen(&[1000, 1001]));
+        assert_eq!(authorize(&peer(1000, AGENT), &view, &policy()), Ok(()));
+        assert_eq!(authorize(&peer(1001, AGENT), &view, &policy()), Ok(()));
+        // A text console session is not a desktop to come back to.
+        assert_eq!(
+            authorize(&peer(1002, AGENT), &view, &policy()),
+            Err(Deny::NotShownUser { uid: 1002 })
+        );
+        // Still only the agent binary.
+        assert_eq!(
+            authorize(&peer(1000, OTHER), &view, &policy()),
+            Err(Deny::ExeNotAllowed)
+        );
+
+        // Once a user's desktop shows, the others are refused again.
+        let shown = session(1001, "wayland", "user", "active");
+        let view = seat_view(Some(&shown), &sessions);
+        assert_eq!(view, SeatView::user(1001));
+        assert!(still_allowed(&peer(1000, AGENT), &view).is_err());
+
+        // A login screen with nobody logged in (part 2): no one.
+        let view = seat_view(Some(&greeter), &[greeter.clone()]);
+        assert_eq!(view, SeatView::default());
+        assert_eq!(
+            authorize(&peer(1000, AGENT), &view, &policy()),
+            Err(Deny::NoActiveSession)
+        );
+        // Nothing active, or a text console: no one.
+        assert_eq!(seat_view(None, &sessions), SeatView::default());
+        let console = session(1000, "tty", "user", "active");
+        assert_eq!(seat_view(Some(&console), &sessions), SeatView::default());
+    }
+
+    #[test]
+    fn seat_sessions_from_logind_files() {
+        let seat = "ACTIVE=c3\nACTIVE_UID=113\nSESSIONS=23 51 c2 c3\nUIDS=1000 1000 1000 113\n";
+        assert_eq!(parse_seat_sessions(seat), vec!["23", "51", "c2", "c3"]);
+        assert!(parse_seat_sessions("ACTIVE=c3\n").is_empty());
     }
 
     #[test]

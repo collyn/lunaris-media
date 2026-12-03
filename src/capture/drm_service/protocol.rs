@@ -42,6 +42,11 @@ pub const MAX_CURSOR_SIDE: u32 = 256;
 pub const MAX_FPS: u32 = 240;
 /// Most frames a client may let the service have in flight.
 pub const MAX_IN_FLIGHT: u32 = 4;
+/// Most input events one `Input` message may carry.
+pub const MAX_INPUT_EVENTS: usize = 64;
+/// Largest absolute pointer coordinate (the virtual absolute mouse's axes,
+/// input.rs `ABS_MAX_WIDTH`/`ABS_MAX_HEIGHT`).
+pub const MAX_INPUT_ABS: i32 = 19200;
 
 /// `WireDisplay::flags`: the CRTC currently scans out a framebuffer.
 pub const DISPLAY_ACTIVE: u32 = 1;
@@ -65,6 +70,7 @@ pub enum MessageType {
     Error = 9,
     Stop = 10,
     ListDisplays = 11,
+    Input = 12,
 }
 
 impl MessageType {
@@ -81,6 +87,7 @@ impl MessageType {
             9 => Self::Error,
             10 => Self::Stop,
             11 => Self::ListDisplays,
+            12 => Self::Input,
             _ => return None,
         })
     }
@@ -223,6 +230,71 @@ pub struct WireCursor {
     pub image: Option<Vec<u8>>,
 }
 
+/// The virtual device an [`WireInputEvent`] goes to (the service's own
+/// uinput devices, like the agent's: input.rs `UinputInjector`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputDevice {
+    Keyboard = 0,
+    RelativeMouse = 1,
+    AbsoluteMouse = 2,
+}
+
+impl InputDevice {
+    pub fn from_u8(v: u8) -> Option<Self> {
+        Some(match v {
+            0 => Self::Keyboard,
+            1 => Self::RelativeMouse,
+            2 => Self::AbsoluteMouse,
+            _ => return None,
+        })
+    }
+}
+
+/// One evdev event (`struct input_event` without the time).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WireInputEvent {
+    pub device: InputDevice,
+    /// `EV_SYN`, `EV_KEY`, `EV_REL` or `EV_ABS`.
+    pub kind: u16,
+    pub code: u16,
+    pub value: i32,
+}
+
+const EV_SYN: u16 = 0;
+const EV_KEY: u16 = 1;
+const EV_REL: u16 = 2;
+const EV_ABS: u16 = 3;
+/// `BTN_LEFT` ..= `BTN_TASK` (the mouse buttons of the virtual mice).
+const MOUSE_BUTTONS: std::ops::RangeInclusive<u16> = 0x110..=0x117;
+/// `REL_X`, `REL_Y`, `REL_HWHEEL`, `REL_WHEEL`, `REL_WHEEL_HI_RES`,
+/// `REL_HWHEEL_HI_RES`.
+const REL_AXES: [u16; 6] = [0x00, 0x01, 0x06, 0x08, 0x0b, 0x0c];
+
+impl WireInputEvent {
+    /// Whether the event is one the device has: what a keyboard and two
+    /// mice can send, and nothing else (no LEDs, no force feedback, no
+    /// other device types). Key values are 0 (up), 1 (down) or 2 (repeat).
+    pub fn is_valid(&self) -> bool {
+        match (self.device, self.kind) {
+            (_, EV_SYN) => self.code == 0 && self.value == 0,
+            (InputDevice::Keyboard, EV_KEY) => {
+                (1..=255).contains(&self.code) && (0..=2).contains(&self.value)
+            }
+            (InputDevice::RelativeMouse | InputDevice::AbsoluteMouse, EV_KEY) => {
+                MOUSE_BUTTONS.contains(&self.code) && (0..=1).contains(&self.value)
+            }
+            (InputDevice::RelativeMouse, EV_REL) => {
+                REL_AXES.contains(&self.code) && (-100_000..=100_000).contains(&self.value)
+            }
+            (InputDevice::AbsoluteMouse, EV_ABS) => {
+                self.code <= 1 && (0..=MAX_INPUT_ABS).contains(&self.value)
+            }
+            _ => false,
+        }
+    }
+}
+
 /// All messages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Message {
@@ -253,6 +325,10 @@ pub enum Message {
     Status { display_id: u64, code: StatusCode },
     /// Service → client; after `Unauthorized`/`BadVersion` the service closes.
     Error { code: ErrorCode, message: String },
+    /// Client → service: input for the login screen (see
+    /// `Authorizer::input_allowed`), emitted on the service's own uinput
+    /// devices. Ignored while the client's own session is shown.
+    Input(Vec<WireInputEvent>),
 }
 
 impl Message {
@@ -269,6 +345,7 @@ impl Message {
             Message::Cursor(_) => MessageType::Cursor,
             Message::Status { .. } => MessageType::Status,
             Message::Error { .. } => MessageType::Error,
+            Message::Input(_) => MessageType::Input,
         }
     }
 
@@ -458,6 +535,23 @@ pub fn encode(msg: &Message) -> Result<Vec<u8>, ProtoError> {
                 end -= 1;
             }
             w.str(&message[..end], MAX_ERROR_MSG, "error message")?;
+        }
+        Message::Input(events) => {
+            if events.is_empty() || events.len() > MAX_INPUT_EVENTS {
+                return Err(ProtoError::Limit("input events"));
+            }
+            w.u32(events.len() as u32);
+            for e in events {
+                if !e.is_valid() {
+                    return Err(ProtoError::BadValue("input event"));
+                }
+                w.u8(e.device as u8);
+                w.u8(0);
+                w.u16(e.kind);
+                w.u16(e.code);
+                w.u16(0);
+                w.i32(e.value);
+            }
         }
     }
     if w.0.len() > MAX_MESSAGE {
@@ -700,6 +794,37 @@ pub fn decode(buf: &[u8], fds: usize) -> Result<Message, ProtoError> {
             let message = r.str(MAX_ERROR_MSG, "error message")?;
             Message::Error { code, message }
         }
+        MessageType::Input => {
+            let n = r.u32()? as usize;
+            if n == 0 || n > MAX_INPUT_EVENTS {
+                return Err(ProtoError::Limit("input events"));
+            }
+            let mut events = Vec::with_capacity(n);
+            for _ in 0..n {
+                let device =
+                    InputDevice::from_u8(r.u8()?).ok_or(ProtoError::BadValue("input device"))?;
+                if r.u8()? != 0 {
+                    return Err(ProtoError::BadValue("reserved"));
+                }
+                let kind = r.u16()?;
+                let code = r.u16()?;
+                if r.u16()? != 0 {
+                    return Err(ProtoError::BadValue("reserved"));
+                }
+                let value = r.i32()?;
+                let e = WireInputEvent {
+                    device,
+                    kind,
+                    code,
+                    value,
+                };
+                if !e.is_valid() {
+                    return Err(ProtoError::BadValue("input event"));
+                }
+                events.push(e);
+            }
+            Message::Input(events)
+        }
     };
     if r.remaining() != 0 {
         return Err(ProtoError::TrailingBytes(r.remaining()));
@@ -804,7 +929,79 @@ mod tests {
                 code: ErrorCode::Unauthorized,
                 message: "not the active session".into(),
             },
+            Message::Input(vec![
+                ev(InputDevice::Keyboard, 1, 30, 1),
+                ev(InputDevice::Keyboard, 0, 0, 0),
+                ev(InputDevice::RelativeMouse, 2, 0, -12),
+                ev(InputDevice::RelativeMouse, 2, 0x0b, 120),
+                ev(InputDevice::AbsoluteMouse, 3, 1, MAX_INPUT_ABS),
+                ev(InputDevice::AbsoluteMouse, 1, 0x110, 0),
+            ]),
         ]
+    }
+
+    fn ev(device: InputDevice, kind: u16, code: u16, value: i32) -> WireInputEvent {
+        WireInputEvent {
+            device,
+            kind,
+            code,
+            value,
+        }
+    }
+
+    #[test]
+    fn only_keyboard_and_mouse_events_are_accepted() {
+        use InputDevice::*;
+        let refused = [
+            ev(Keyboard, 1, 0, 1),          // KEY_RESERVED
+            ev(Keyboard, 1, 256, 1),        // beyond the keyboard's keys
+            ev(Keyboard, 1, 0x110, 1),      // a mouse button on the keyboard
+            ev(Keyboard, 1, 30, 3),         // not up/down/repeat
+            ev(Keyboard, 2, 0, 1),          // motion on the keyboard
+            ev(Keyboard, 17, 0, 1),         // EV_LED
+            ev(Keyboard, 21, 0, 1),         // EV_FF
+            ev(RelativeMouse, 1, 30, 1),    // a key on the mouse
+            ev(RelativeMouse, 1, 0x110, 2), // buttons do not repeat
+            ev(RelativeMouse, 2, 7, 1),     // REL_DIAL
+            ev(RelativeMouse, 2, 0, 1 << 20),
+            ev(RelativeMouse, 3, 0, 5), // absolute on the relative mouse
+            ev(AbsoluteMouse, 3, 2, 5), // ABS_Z
+            ev(AbsoluteMouse, 3, 0, -1),
+            ev(AbsoluteMouse, 3, 0, MAX_INPUT_ABS + 1),
+            ev(AbsoluteMouse, 2, 0, 1),
+            ev(AbsoluteMouse, 0, 1, 0), // SYN_CONFIG
+        ];
+        for e in refused {
+            assert!(!e.is_valid(), "{:?}", e);
+            assert_eq!(
+                encode(&Message::Input(vec![e])),
+                Err(ProtoError::BadValue("input event"))
+            );
+            // A forged packet is refused by the decoder too.
+            let mut bytes = encode(&Message::Input(vec![ev(Keyboard, 0, 0, 0)])).unwrap();
+            bytes[12] = e.device as u8;
+            bytes[14..16].copy_from_slice(&e.kind.to_le_bytes());
+            bytes[16..18].copy_from_slice(&e.code.to_le_bytes());
+            bytes[20..24].copy_from_slice(&e.value.to_le_bytes());
+            assert_eq!(
+                decode(&bytes, 0),
+                Err(ProtoError::BadValue("input event")),
+                "{:?}",
+                e
+            );
+        }
+        assert_eq!(
+            encode(&Message::Input(vec![])),
+            Err(ProtoError::Limit("input events"))
+        );
+        let many = vec![ev(Keyboard, 0, 0, 0); MAX_INPUT_EVENTS + 1];
+        assert_eq!(
+            encode(&Message::Input(many)),
+            Err(ProtoError::Limit("input events"))
+        );
+        let mut bytes = encode(&Message::Input(vec![ev(Keyboard, 0, 0, 0)])).unwrap();
+        bytes[12] = 3;
+        assert_eq!(decode(&bytes, 0), Err(ProtoError::BadValue("input device")));
     }
 
     #[test]

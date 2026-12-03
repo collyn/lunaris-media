@@ -17,7 +17,8 @@ use tokio::sync::mpsc;
 
 use super::kms;
 use super::protocol::{
-    ErrorCode, Message, StatusCode, WireCursor, WireDisplay, WireFrame, PROTOCOL_VERSION,
+    ErrorCode, Message, StatusCode, WireCursor, WireDisplay, WireFrame, WireInputEvent,
+    MAX_INPUT_EVENTS, PROTOCOL_VERSION,
 };
 use super::transport::{Conn, TransportError};
 use crate::capture::gpu_buffer::{DmaBufAuxPlanes, GpuBuffer};
@@ -143,6 +144,85 @@ impl ServiceClient {
             conn: Arc::new(conn),
             displays: displays.unwrap_or_default(),
         })
+    }
+}
+
+/// Keyboard and mouse input for the login screen, through the service (its
+/// own uinput devices: this user may not open `/dev/uinput` while the
+/// greeter has the seat). A connection of its own; the service ignores it
+/// unless the login screen shows.
+pub struct InputClient {
+    socket: PathBuf,
+    conn: Mutex<Option<Arc<Conn>>>,
+    /// No new connection before this (the service is gone or refuses us).
+    retry_at: Mutex<std::time::Instant>,
+}
+
+impl InputClient {
+    pub fn new() -> InputClient {
+        InputClient {
+            socket: socket_path(),
+            conn: Mutex::new(None),
+            retry_at: Mutex::new(std::time::Instant::now()),
+        }
+    }
+
+    fn connection(&self) -> Option<Arc<Conn>> {
+        let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = &*guard {
+            return Some(c.clone());
+        }
+        let mut retry_at = self.retry_at.lock().unwrap_or_else(|e| e.into_inner());
+        if std::time::Instant::now() < *retry_at {
+            return None;
+        }
+        match ServiceClient::connect(&self.socket, Duration::from_millis(1000)) {
+            Ok(client) => {
+                log::info!("Login-screen input goes through the capture service");
+                *guard = Some(client.conn.clone());
+                Some(client.conn)
+            }
+            Err(e) => {
+                log::warn!("Login-screen input: {}", e);
+                *retry_at = std::time::Instant::now() + Duration::from_secs(5);
+                None
+            }
+        }
+    }
+
+    /// Send events (invalid ones are left out). Returns whether they went.
+    pub fn send(&self, events: &[WireInputEvent]) -> bool {
+        let events: Vec<WireInputEvent> = events.iter().copied().filter(|e| e.is_valid()).collect();
+        if events.is_empty() {
+            return true;
+        }
+        let Some(conn) = self.connection() else {
+            return false;
+        };
+        // What the service says on this connection (display lists, pauses)
+        // is of no use here; read it so its queue never fills.
+        while matches!(
+            super::transport::wait_readable(conn.raw_fd(), Some(Duration::ZERO)),
+            Ok(true)
+        ) {
+            if conn.recv_raw().is_err() {
+                break;
+            }
+        }
+        for chunk in events.chunks(MAX_INPUT_EVENTS) {
+            if let Err(e) = conn.send(&Message::Input(chunk.to_vec()), &[]) {
+                log::warn!("Login-screen input: {}", e);
+                *self.conn.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl Default for InputClient {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

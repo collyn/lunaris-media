@@ -64,17 +64,40 @@ const MOUSE_BUTTONS: [KeyCode; 8] = [
 /// events enter through libinput like a physical device.
 #[cfg(target_os = "linux")]
 struct UinputInjector {
-    mouse_rel: std::sync::Mutex<VirtualDevice>,
-    mouse_abs: std::sync::Mutex<VirtualDevice>,
-    keyboard: std::sync::Mutex<VirtualDevice>,
+    out: UinputOut,
     /// Whether the last pointer motion was absolute. Buttons are emitted on
     /// the device that moved last so the compositor clicks where the pointer
     /// actually is (same rule as inputtino).
     last_absolute: std::sync::atomic::AtomicBool,
 }
 
+/// Where a [`UinputInjector`]'s events go.
+#[cfg(target_os = "linux")]
+enum UinputOut {
+    /// Devices of this process.
+    Local {
+        mouse_rel: std::sync::Mutex<VirtualDevice>,
+        mouse_abs: std::sync::Mutex<VirtualDevice>,
+        keyboard: std::sync::Mutex<VirtualDevice>,
+    },
+    /// The capture service's devices, for the login screen (this user may
+    /// not open `/dev/uinput` while the greeter has the seat).
+    Service(crate::capture::drm_service::client::InputClient),
+}
+
+#[cfg(target_os = "linux")]
+use crate::capture::drm_service::protocol::{InputDevice, WireInputEvent};
+
 #[cfg(target_os = "linux")]
 impl UinputInjector {
+    /// Events for the login screen, sent to the capture service.
+    fn through_service() -> Self {
+        Self {
+            out: UinputOut::Service(crate::capture::drm_service::client::InputClient::new()),
+            last_absolute: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
     fn new() -> Option<Self> {
         let log_err = |what: &str, e: std::io::Error| {
             log::warn!("uinput: {} failed: {} (is /dev/uinput writable? add the user to the 'input' group or install a udev rule)", what, e);
@@ -145,38 +168,66 @@ impl UinputInjector {
 
         log::info!("uinput: created virtual keyboard, relative mouse and absolute mouse");
         Some(Self {
-            keyboard: std::sync::Mutex::new(keyboard),
-            mouse_rel: std::sync::Mutex::new(mouse_rel),
-            mouse_abs: std::sync::Mutex::new(mouse_abs),
+            out: UinputOut::Local {
+                keyboard: std::sync::Mutex::new(keyboard),
+                mouse_rel: std::sync::Mutex::new(mouse_rel),
+                mouse_abs: std::sync::Mutex::new(mouse_abs),
+            },
             last_absolute: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
-    fn emit(dev: &std::sync::Mutex<VirtualDevice>, events: &[InputEvent]) {
-        if let Ok(mut dev) = dev.lock() {
-            if let Err(e) = dev.emit(events) {
-                log::debug!("uinput emit failed: {}", e);
+    /// Emit `events` on `device`.
+    fn send(&self, device: InputDevice, events: &[InputEvent]) {
+        match &self.out {
+            UinputOut::Local {
+                mouse_rel,
+                mouse_abs,
+                keyboard,
+            } => {
+                let dev = match device {
+                    InputDevice::Keyboard => keyboard,
+                    InputDevice::RelativeMouse => mouse_rel,
+                    InputDevice::AbsoluteMouse => mouse_abs,
+                };
+                if let Ok(mut dev) = dev.lock() {
+                    if let Err(e) = dev.emit(events) {
+                        log::debug!("uinput emit failed: {}", e);
+                    }
+                }
+            }
+            UinputOut::Service(client) => {
+                let wire: Vec<WireInputEvent> = events
+                    .iter()
+                    .map(|e| WireInputEvent {
+                        device,
+                        kind: e.event_type().0,
+                        code: e.code(),
+                        value: e.value(),
+                    })
+                    .collect();
+                client.send(&wire);
             }
         }
     }
 
     /// Device that should receive button events.
-    fn pointer_device(&self) -> &std::sync::Mutex<VirtualDevice> {
+    fn pointer_device(&self) -> InputDevice {
         if self
             .last_absolute
             .load(std::sync::atomic::Ordering::Relaxed)
         {
-            &self.mouse_abs
+            InputDevice::AbsoluteMouse
         } else {
-            &self.mouse_rel
+            InputDevice::RelativeMouse
         }
     }
 
     fn move_absolute(&self, abs_x: i32, abs_y: i32) {
         self.last_absolute
             .store(true, std::sync::atomic::Ordering::Relaxed);
-        Self::emit(
-            &self.mouse_abs,
+        self.send(
+            InputDevice::AbsoluteMouse,
             &[
                 InputEvent::new(
                     evdev::EventType::ABSOLUTE.0,
@@ -207,14 +258,43 @@ impl UinputInjector {
                 RelativeAxisCode::REL_WHEEL_HI_RES,
             )
         };
-        Self::emit(
-            &self.mouse_rel,
+        self.send(
+            InputDevice::RelativeMouse,
             &[
                 InputEvent::new(evdev::EventType::RELATIVE.0, hi.0, notches * 120),
                 InputEvent::new(evdev::EventType::RELATIVE.0, lo.0, notches),
                 InputEvent::new(evdev::EventType::SYNCHRONIZATION.0, 0, 0),
             ],
         );
+    }
+}
+
+/// The capture service's devices for the login screen: events an admitted
+/// client sent (already checked, `WireInputEvent::is_valid`) go to a
+/// keyboard and two mice of the service's own, like the agent's.
+#[cfg(target_os = "linux")]
+pub struct LoginScreenInput(UinputInjector);
+
+#[cfg(target_os = "linux")]
+impl LoginScreenInput {
+    pub fn new() -> Option<Self> {
+        UinputInjector::new().map(Self)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl crate::capture::drm_service::producer::InputSink for LoginScreenInput {
+    fn emit(&mut self, events: &[WireInputEvent]) {
+        for run in events.chunk_by(|a, b| a.device == b.device) {
+            let evs: Vec<InputEvent> = run
+                .iter()
+                .filter(|e| e.is_valid())
+                .map(|e| InputEvent::new(e.kind, e.code, e.value))
+                .collect();
+            if !evs.is_empty() {
+                self.0.send(run[0].device, &evs);
+            }
+        }
     }
 }
 
@@ -805,6 +885,9 @@ fn place_pointer_if_missed(target: (i32, i32)) {
 pub struct InputInjector {
     #[cfg(target_os = "linux")]
     backend: Backend,
+    /// While the login screen shows: input through the capture service.
+    #[cfg(target_os = "linux")]
+    login_screen: Option<Backend>,
     /// The display the viewer watches ([`InputInjector::set_display`]).
     #[cfg(target_os = "linux")]
     display: std::sync::Mutex<Option<String>>,
@@ -938,7 +1021,29 @@ unsafe fn send_input_checked(inputs: &[INPUT], cb_size: i32) -> u32 {
 unsafe impl Send for InputInjector {}
 unsafe impl Sync for InputInjector {}
 
+/// The capture service's input, when it is installed (see
+/// [`InputInjector::active_backend`]).
+#[cfg(target_os = "linux")]
+fn login_screen_backend() -> Option<Backend> {
+    crate::capture::drm_service::socket_path()
+        .exists()
+        .then(|| Backend::Uinput(UinputInjector::through_service()))
+}
+
 impl InputInjector {
+    /// Where input goes now: through the capture service while the login
+    /// screen (another X server or compositor, which this process cannot
+    /// reach) shows, else this session's backend.
+    #[cfg(target_os = "linux")]
+    fn active_backend(&self) -> &Backend {
+        if let Some(login) = &self.login_screen {
+            if crate::capture::login_screen_shown() {
+                return login;
+            }
+        }
+        &self.backend
+    }
+
     /// Absolute moves go to display `display_id` (the id its capture was
     /// started with) rather than to whichever display was captured last:
     /// each viewer of a different monitor points on its own one.
@@ -967,6 +1072,7 @@ impl InputInjector {
                     log::info!("InputInjector: initialized uinput backend (Wayland)");
                     return Some(Self {
                         backend: Backend::Uinput(uinput),
+                        login_screen: login_screen_backend(),
                         display: std::sync::Mutex::new(None),
                     });
                 }
@@ -1010,6 +1116,7 @@ impl InputInjector {
                             monitor_height,
                             spare_keys: std::sync::Mutex::new(SpareKeys::default()),
                         }),
+                        login_screen: login_screen_backend(),
                         display: std::sync::Mutex::new(None),
                     });
                 }
@@ -1021,9 +1128,21 @@ impl InputInjector {
                     log::info!("InputInjector: initialized uinput backend");
                     return Some(Self {
                         backend: Backend::Uinput(uinput),
+                        login_screen: login_screen_backend(),
                         display: std::sync::Mutex::new(None),
                     });
                 }
+            }
+
+            // Started while the login screen has the seat (no /dev/uinput
+            // for this user then): the capture service is the way in.
+            if let Some(service) = login_screen_backend() {
+                log::info!("InputInjector: only the login screen can be reached (through the capture service)");
+                return Some(Self {
+                    backend: service,
+                    login_screen: None,
+                    display: std::sync::Mutex::new(None),
+                });
             }
 
             log::error!("InputInjector: failed to initialize both X11 XTest and uinput");
@@ -1071,7 +1190,7 @@ impl InputInjector {
         #[cfg(target_os = "macos")]
         return self.mac.move_relative(dx, dy);
         #[cfg(target_os = "linux")]
-        match &self.backend {
+        match self.active_backend() {
             Backend::Uinput(u) => {
                 u.last_absolute
                     .store(false, std::sync::atomic::Ordering::Relaxed);
@@ -1081,9 +1200,7 @@ impl InputInjector {
                     InputEvent::new(evdev::EventType::RELATIVE.0, RelativeAxisCode::REL_Y.0, dy),
                     InputEvent::new(evdev::EventType::SYNCHRONIZATION.0, 0, 0),
                 ];
-                if let Ok(mut dev) = u.mouse_rel.lock() {
-                    let _ = dev.emit(&events);
-                }
+                u.send(InputDevice::RelativeMouse, &events);
             }
             Backend::X11(x11) => {
                 let _lock = crate::X11_MUTEX.lock().unwrap();
@@ -1180,7 +1297,7 @@ impl InputInjector {
             );
         }
         #[cfg(target_os = "linux")]
-        match &self.backend {
+        match self.active_backend() {
             Backend::Uinput(u) => {
                 if reference_width > 0 && reference_height > 0 {
                     let display = self.display.lock().ok().and_then(|d| d.clone());
@@ -1307,7 +1424,7 @@ impl InputInjector {
         #[cfg(target_os = "macos")]
         return self.mac.button(button, is_press);
         #[cfg(target_os = "linux")]
-        match &self.backend {
+        match self.active_backend() {
             Backend::Uinput(u) => {
                 match button {
                     4 | 5 => {
@@ -1332,7 +1449,7 @@ impl InputInjector {
                                 ),
                                 InputEvent::new(evdev::EventType::SYNCHRONIZATION.0, 0, 0),
                             ];
-                            UinputInjector::emit(u.pointer_device(), &events);
+                            u.send(u.pointer_device(), &events);
                         }
                     }
                 }
@@ -1427,7 +1544,7 @@ impl InputInjector {
         #[cfg(target_os = "macos")]
         return self.mac.key(vk_code, is_press);
         #[cfg(target_os = "linux")]
-        match &self.backend {
+        match self.active_backend() {
             Backend::Uinput(u) => {
                 if let Some(linux_key) = vk_to_linux_keycode(vk_code) {
                     let events = [
@@ -1438,9 +1555,7 @@ impl InputInjector {
                         ),
                         InputEvent::new(evdev::EventType::SYNCHRONIZATION.0, 0, 0),
                     ];
-                    if let Ok(mut dev) = u.keyboard.lock() {
-                        let _ = dev.emit(&events);
-                    }
+                    u.send(InputDevice::Keyboard, &events);
                 }
             }
             Backend::X11(x11) => {
@@ -1496,7 +1611,7 @@ impl InputInjector {
     /// Returns whether the code could be injected.
     pub fn key_position(&self, code: u32, is_press: bool) -> bool {
         #[cfg(target_os = "linux")]
-        match &self.backend {
+        match self.active_backend() {
             Backend::Uinput(u) => {
                 // The virtual keyboard has the keys 1..=255.
                 if !(1..=255).contains(&code) {
@@ -1510,9 +1625,7 @@ impl InputInjector {
                     ),
                     InputEvent::new(evdev::EventType::SYNCHRONIZATION.0, 0, 0),
                 ];
-                if let Ok(mut dev) = u.keyboard.lock() {
-                    let _ = dev.emit(&events);
-                }
+                u.send(InputDevice::Keyboard, &events);
                 true
             }
             Backend::X11(x11) => {
@@ -1577,7 +1690,7 @@ impl InputInjector {
     /// disagree.
     pub fn lock_state(&self, lock: LockKey) -> Option<bool> {
         #[cfg(target_os = "linux")]
-        match &self.backend {
+        match self.active_backend() {
             Backend::X11(x11) => {
                 let _lock = crate::X11_MUTEX.lock().unwrap();
                 let mut state: libc::c_uint = 0;
@@ -1625,7 +1738,7 @@ impl InputInjector {
     pub fn types_unicode(&self) -> bool {
         #[cfg(target_os = "linux")]
         {
-            matches!(self.backend, Backend::X11(_))
+            matches!(self.active_backend(), Backend::X11(_))
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -1640,7 +1753,7 @@ impl InputInjector {
         #[cfg(target_os = "macos")]
         return self.mac.type_text(text);
         #[cfg(target_os = "linux")]
-        match &self.backend {
+        match self.active_backend() {
             Backend::X11(x11) => {
                 let _lock = crate::X11_MUTEX.lock().unwrap();
                 for ch in text.chars() {
@@ -1713,7 +1826,7 @@ impl InputInjector {
     /// Flushes any pending input events to the display server.
     pub fn flush(&self) {
         #[cfg(target_os = "linux")]
-        match &self.backend {
+        match self.active_backend() {
             Backend::X11(x11) => {
                 let _lock = crate::X11_MUTEX.lock().unwrap();
                 unsafe {
@@ -1728,7 +1841,7 @@ impl InputInjector {
 #[cfg(target_os = "linux")]
 impl Drop for InputInjector {
     fn drop(&mut self) {
-        match &self.backend {
+        match self.active_backend() {
             Backend::X11(x11) => {
                 if !x11.display.is_null() {
                     unsafe {
@@ -2022,9 +2135,7 @@ fn uinput_tap(u: &UinputInjector, key: KeyCode, shift: bool) {
         ));
     }
     events.push(InputEvent::new(evdev::EventType::SYNCHRONIZATION.0, 0, 0));
-    if let Ok(mut dev) = u.keyboard.lock() {
-        let _ = dev.emit(&events);
-    }
+    u.send(InputDevice::Keyboard, &events);
 }
 
 /// uinput only has keys: ASCII is typed on a US layout; other characters
@@ -2045,9 +2156,7 @@ fn uinput_type_char(u: &UinputInjector, ch: char) {
         InputEvent::new(evdev::EventType::KEY.0, KeyCode::KEY_LEFTCTRL.0, 0),
         InputEvent::new(evdev::EventType::SYNCHRONIZATION.0, 0, 0),
     ];
-    if let Ok(mut dev) = u.keyboard.lock() {
-        let _ = dev.emit(&events);
-    }
+    u.send(InputDevice::Keyboard, &events);
     events.clear();
     for digit in format!("{:x}", ch as u32).chars() {
         if let Some((key, shift)) = ascii_us_key(digit) {

@@ -172,6 +172,11 @@ impl FrameSource for FakeSource {
 struct FakeAuth {
     admit: AtomicBool,
     active: AtomicBool,
+    /// The login screen shows (input allowed).
+    login_screen: AtomicBool,
+    /// Events the fake input devices received, and how many were made.
+    input: Arc<Mutex<Vec<super::protocol::WireInputEvent>>>,
+    input_devices: Arc<AtomicU32>,
     /// Refuse this many connections (other local users), then admit.
     refuse_next: AtomicU32,
 }
@@ -181,6 +186,9 @@ impl FakeAuth {
         Arc::new(FakeAuth {
             admit: AtomicBool::new(true),
             active: AtomicBool::new(true),
+            login_screen: AtomicBool::new(false),
+            input: Arc::new(Mutex::new(Vec::new())),
+            input_devices: Arc::new(AtomicU32::new(0)),
             refuse_next: AtomicU32::new(0),
         })
     }
@@ -207,11 +215,23 @@ impl Authorizer for FakeAuth {
         if self.active.load(Ordering::SeqCst) {
             Ok(())
         } else {
-            Err(Deny::NotActiveUser {
-                uid: 1000,
-                active: 1001,
-            })
+            Err(Deny::NotShownUser { uid: 1000 })
         }
+    }
+    fn input_allowed(&self) -> bool {
+        self.login_screen.load(Ordering::SeqCst)
+    }
+    fn input_sink(&self) -> Option<Box<dyn super::producer::InputSink>> {
+        self.input_devices.fetch_add(1, Ordering::SeqCst);
+        Some(Box::new(FakeInput(self.input.clone())))
+    }
+}
+
+struct FakeInput(Arc<Mutex<Vec<super::protocol::WireInputEvent>>>);
+
+impl super::producer::InputSink for FakeInput {
+    fn emit(&mut self, events: &[super::protocol::WireInputEvent]) {
+        self.0.lock().unwrap().extend_from_slice(events);
     }
 }
 
@@ -1258,4 +1278,65 @@ fn picture_comes_back_at_once_after_the_screen_was_off() {
     );
     h.client.send(&Message::Stop, &[]).unwrap();
     h.finish();
+}
+
+#[test]
+fn input_reaches_the_login_screen_only() {
+    use super::protocol::{InputDevice, WireInputEvent};
+    let key = |value| WireInputEvent {
+        device: InputDevice::Keyboard,
+        kind: 1,
+        code: 30,
+        value,
+    };
+    let auth = FakeAuth::new();
+    let h = Harness::new(FakeSource::new("e2e-input"), auth.clone());
+    h.handshake();
+    let settle = || std::thread::sleep(Duration::from_millis(150));
+
+    // The user's own desktop shows: the service injects nothing.
+    h.client.send(&Message::Input(vec![key(1)]), &[]).unwrap();
+    settle();
+    assert!(auth.input.lock().unwrap().is_empty());
+    assert_eq!(auth.input_devices.load(Ordering::SeqCst), 0);
+
+    // The login screen: the events go to (one set of) devices.
+    auth.login_screen.store(true, Ordering::SeqCst);
+    h.client.send(&Message::Input(vec![key(1)]), &[]).unwrap();
+    h.client.send(&Message::Input(vec![key(0)]), &[]).unwrap();
+    settle();
+    assert_eq!(*auth.input.lock().unwrap(), vec![key(1), key(0)]);
+    assert_eq!(auth.input_devices.load(Ordering::SeqCst), 1);
+
+    // Paused (another user's desktop): dropped.
+    auth.active.store(false, Ordering::SeqCst);
+    h.wait_for(|m| {
+        matches!(
+            m,
+            Message::Status {
+                code: StatusCode::Paused,
+                ..
+            }
+        )
+    });
+    h.client.send(&Message::Input(vec![key(1)]), &[]).unwrap();
+    settle();
+    assert_eq!(auth.input.lock().unwrap().len(), 2);
+
+    // A forged event the devices do not have ends the session.
+    auth.active.store(true, Ordering::SeqCst);
+    let mut bytes = super::protocol::encode(&Message::Input(vec![key(1)])).unwrap();
+    bytes[14..16].copy_from_slice(&17u16.to_le_bytes()); // EV_LED
+    h.client.send_raw(&bytes, &[]).unwrap();
+    h.wait_for(|m| {
+        matches!(
+            m,
+            Message::Error {
+                code: ErrorCode::BadMessage,
+                ..
+            }
+        )
+    });
+    assert_eq!(auth.input.lock().unwrap().len(), 2);
+    assert_eq!(h.finish(), SessionEnd::ProtocolError);
 }

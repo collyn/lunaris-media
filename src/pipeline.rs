@@ -333,8 +333,10 @@ impl MediaPipeline {
         // next frame, pad when idle) must not be throttled by a second
         // fixed-rate ticker; give them a ticker that is effectively always
         // ready.
-        let self_paced = capture.paces_frames();
-        let tick_interval = |interval: Duration| {
+        // Re-read after a capture re-initialisation: the new backend may pace
+        // differently (the login screen comes through the capture service).
+        let mut self_paced = capture.paces_frames();
+        let tick_interval = |interval: Duration, self_paced: bool| {
             if self_paced {
                 Duration::from_millis(1)
             } else {
@@ -349,7 +351,7 @@ impl MediaPipeline {
                 "fixed-rate ticker"
             }
         );
-        let mut frame_ticker = tokio::time::interval(tick_interval(target_interval));
+        let mut frame_ticker = tokio::time::interval(tick_interval(target_interval, self_paced));
         frame_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         // Constant-FPS output pads the stream with duplicate frames so it always
         // reaches the target FPS, instead of only emitting frames when the screen
@@ -515,7 +517,8 @@ impl MediaPipeline {
                         last_sent_time = Instant::now() - Duration::from_secs(5);
                         // SetFps may have arrived meanwhile.
                         target_interval = Duration::from_nanos(1_000_000_000 / self.config.fps as u64);
-                        frame_ticker = tokio::time::interval(tick_interval(target_interval));
+                        self_paced = capture.paces_frames();
+                        frame_ticker = tokio::time::interval(tick_interval(target_interval, self_paced));
                         frame_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                         log_size_after_reinit = true;
                         log::info!("Capture re-initialisation completed: capture and encoder session rebuilt");
@@ -717,7 +720,7 @@ impl MediaPipeline {
                                 log::warn!("Failed to update capture FPS: {}", e);
                             }
                             target_interval = Duration::from_nanos(1_000_000_000 / new_fps as u64);
-                            frame_ticker = tokio::time::interval(tick_interval(target_interval));
+                            frame_ticker = tokio::time::interval(tick_interval(target_interval, self_paced));
                             frame_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                             keyframe_requested = true;
                         }

@@ -21,6 +21,10 @@ pub mod dmabuf_caps;
 #[cfg(target_os = "linux")]
 pub mod drm_service;
 #[cfg(target_os = "linux")]
+pub mod login_screen;
+#[cfg(target_os = "linux")]
+pub use login_screen::login_screen_shown;
+#[cfg(target_os = "linux")]
 pub mod egl_import;
 #[cfg(target_os = "linux")]
 pub mod linux_drm;
@@ -400,6 +404,14 @@ fn wayland_capture() -> Option<Box<dyn ScreenCapture>> {
             WaylandBackend::Portal => {
                 log::info!("Using the XDG portal (PipeWire) on Wayland: the first session asks on this screen");
                 match linux_wayland::PipeWireCapture::new() {
+                    // The login screen through the capture service, unless
+                    // the setting keeps the agent to the portal.
+                    Ok(pw)
+                        if preference == WaylandCapturePreference::Auto
+                            && plan.forced.is_none() =>
+                    {
+                        return Some(with_login_screen(Box::new(pw)))
+                    }
                     Ok(pw) => return Some(Box::new(pw)),
                     Err(e) => log::warn!(
                         "PipeWire not available on Wayland: {}, trying X11 fallback",
@@ -410,6 +422,17 @@ fn wayland_capture() -> Option<Box<dyn ScreenCapture>> {
         }
     }
     None
+}
+
+/// `capture` with the login screen shown through the capture service when it
+/// takes the seat (login_screen.rs), if the service is installed.
+#[cfg(target_os = "linux")]
+fn with_login_screen(capture: Box<dyn ScreenCapture>) -> Box<dyn ScreenCapture> {
+    if drm_service::socket_path().exists() {
+        Box::new(login_screen::LoginScreenAware::new(capture))
+    } else {
+        capture
+    }
 }
 
 /// Create a [`ScreenCapture`] backend appropriate for the current platform.
@@ -432,7 +455,7 @@ pub fn create_screen_capture() -> Result<Box<dyn ScreenCapture>, MediaError> {
             match linux_nvfbc::NvfbcCapture::new() {
                 Ok(nvfbc) => {
                     log::info!("Using NVIDIA NvFBC screen capture (GPU accelerated)");
-                    return Ok(Box::new(nvfbc));
+                    return Ok(with_login_screen(Box::new(nvfbc)));
                 }
                 Err(e) => {
                     log::warn!("NvFBC capture not available: {}, trying DRM/KMS", e);
@@ -450,7 +473,7 @@ pub fn create_screen_capture() -> Result<Box<dyn ScreenCapture>, MediaError> {
             match linux_wayland::PipeWireCapture::new() {
                 Ok(pw) => {
                     log::info!("Using PipeWire screen capture (Wayland)");
-                    return Ok(Box::new(pw));
+                    return Ok(with_login_screen(Box::new(pw)));
                 }
                 Err(e) => {
                     log::warn!("PipeWire not available: {}, falling back to X11", e);
@@ -459,7 +482,7 @@ pub fn create_screen_capture() -> Result<Box<dyn ScreenCapture>, MediaError> {
         }
         let x11 = linux_x11::X11Capture::new()?;
         log::info!("Using X11 screen capture");
-        return Ok(Box::new(x11));
+        return Ok(with_login_screen(Box::new(x11)));
     }
 
     #[cfg(target_os = "windows")]

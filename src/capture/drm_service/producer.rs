@@ -5,6 +5,13 @@
 //! as a read-only DMA-BUF and passes the descriptor over the Unix socket
 //! (closing its own copy right after the send).
 //!
+//! The one thing it does besides: while the login screen shows, an admitted
+//! client's keyboard and mouse events go to virtual devices of its own
+//! (uinput), since the client's user may no longer open `/dev/uinput`
+//! (logind hands the seat's devices to the greeter). Only keyboard and mouse
+//! events pass ([`WireInputEvent::is_valid`]), and the devices go away when
+//! the user's desktop shows again.
+//!
 //! One thread per client (at most [`ServiceConfig::max_clients`]); each one
 //! paces itself with `poll` on its socket, so control messages, frames and
 //! cursor updates need no locking.
@@ -20,8 +27,8 @@ use std::time::{Duration, Instant};
 use super::auth::{self, Deny, PeerFacts, RefusalLog};
 use super::kms::{self, Card, CursorPicture, CursorPlaneState, Grab};
 use super::protocol::{
-    ErrorCode, Message, StatusCode, WireCursor, WireDisplay, WireFrame, MAX_DISPLAYS,
-    PROTOCOL_VERSION,
+    ErrorCode, Message, StatusCode, WireCursor, WireDisplay, WireFrame, WireInputEvent,
+    MAX_DISPLAYS, PROTOCOL_VERSION,
 };
 use super::transport::{Conn, Listener, TransportError};
 use crate::error::MediaError;
@@ -49,10 +56,25 @@ pub trait FrameSource {
 /// Reads one cursor picture (`None`: not readable).
 pub type CursorJob = Box<dyn FnOnce() -> Option<CursorPicture> + Send>;
 
-/// Decides who may connect and keep streaming.
+/// Where login-screen input goes (the real one is uinput, input.rs).
+pub trait InputSink: Send {
+    fn emit(&mut self, events: &[WireInputEvent]);
+}
+
+/// Decides who may connect and keep streaming, and whether their input
+/// reaches the screen.
 pub trait Authorizer: Send + Sync {
     fn admit(&self, conn: &Conn) -> Result<PeerFacts, Deny>;
     fn recheck(&self, peer: &mut PeerFacts) -> Result<(), Deny>;
+    /// Whether an admitted (not paused) client's input goes to the screen
+    /// now: only while the login screen shows.
+    fn input_allowed(&self) -> bool {
+        false
+    }
+    /// The devices that input goes to, made on first use.
+    fn input_sink(&self) -> Option<Box<dyn InputSink>> {
+        None
+    }
 }
 
 /// Production authorizer (see [`super::auth`]).
@@ -96,7 +118,7 @@ impl Authorizer for SystemAuthorizer {
         // Resolved per connection: installing/removing a package is seen
         // without restarting the service.
         let policy = auth::Policy::resolve(&self.allow_exes, &self.allow_appimages, true);
-        match auth::authorize(&facts, auth::active_uid_cached(ACTIVE_UID_TTL), &policy) {
+        match auth::authorize(&facts, &auth::seat_view_cached(ACTIVE_UID_TTL), &policy) {
             Ok(()) => {
                 log::info!(
                     "capture service: accepted pid {} uid {} ({})",
@@ -118,7 +140,15 @@ impl Authorizer for SystemAuthorizer {
 
     fn recheck(&self, peer: &mut PeerFacts) -> Result<(), Deny> {
         auth::refresh_traced(peer);
-        auth::still_allowed(peer, auth::active_uid_cached(ACTIVE_UID_TTL))
+        auth::still_allowed(peer, &auth::seat_view_cached(ACTIVE_UID_TTL))
+    }
+
+    fn input_allowed(&self) -> bool {
+        auth::seat_view_cached(ACTIVE_UID_TTL).login_screen
+    }
+
+    fn input_sink(&self) -> Option<Box<dyn InputSink>> {
+        crate::input::LoginScreenInput::new().map(|i| Box::new(i) as Box<dyn InputSink>)
     }
 }
 
@@ -437,6 +467,9 @@ fn session_loop(
 
     let mut stream: Option<Stream> = None;
     let mut paused = false;
+    // Login-screen input (see the module doc).
+    let mut input: Option<Box<dyn InputSink>> = None;
+    let mut input_failed = false;
     let mut next_reauth = Instant::now() + opts.reauth_interval;
     let mut next_rescan = Instant::now() + opts.rescan_interval;
     let mut grab_errors = 0u32;
@@ -509,6 +542,29 @@ fn session_loop(
                     }
                 }
                 Message::Stop => stream = None,
+                Message::Input(events) => {
+                    if !paused && authorizer.input_allowed() {
+                        if input.is_none() && !input_failed {
+                            input = authorizer.input_sink();
+                            match input {
+                                Some(_) => log::info!(
+                                    "capture service: input of pid {} (uid {}) goes to the login screen",
+                                    peer.pid,
+                                    peer.uid
+                                ),
+                                None => {
+                                    input_failed = true;
+                                    log::warn!(
+                                        "capture service: cannot create input devices for the login screen (/dev/uinput)"
+                                    );
+                                }
+                            }
+                        }
+                        if let Some(sink) = &mut input {
+                            sink.emit(&events);
+                        }
+                    }
+                }
                 Message::FrameAck { seq } => {
                     if let Some(s) = &mut stream {
                         s.in_flight.retain(|(q, _)| *q != seq);
@@ -544,6 +600,16 @@ fn session_loop(
         let now = Instant::now();
         if now >= next_reauth {
             next_reauth = now + opts.reauth_interval;
+            // The desktop is back (or this client may no longer see the
+            // screen): the devices go, releasing any key still held.
+            if input.is_some() && (paused || !authorizer.input_allowed()) {
+                input = None;
+                input_failed = false;
+                log::info!(
+                    "capture service: login-screen input of pid {} ended",
+                    peer.pid
+                );
+            }
             match authorizer.recheck(peer) {
                 Ok(()) if paused => {
                     paused = false;
@@ -566,6 +632,7 @@ fn session_loop(
                 Ok(()) => {}
                 Err(deny) if !paused => {
                     paused = true;
+                    input = None;
                     log::info!("capture service: pausing pid {}: {}", peer.pid, deny);
                     let id = stream.as_ref().map(|s| s.display.id).unwrap_or(0);
                     send(
