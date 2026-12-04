@@ -721,6 +721,21 @@ fn reader_loop(mut ctx: ReaderCtx, mut conn: Arc<Conn>) {
                     ctx.shared.ack(f.seq);
                     continue;
                 }
+                if crate::pipeline::frame_trace_enabled() {
+                    // The service stamps the grab with CLOCK_MONOTONIC (same
+                    // clock in both processes).
+                    // SAFETY: timespec is plain old data; clock_gettime fills it.
+                    let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+                    // SAFETY: valid clock id and out-parameter.
+                    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+                    let mono_us = ts.tv_sec as u64 * 1_000_000 + ts.tv_nsec as u64 / 1000;
+                    log::info!(
+                        "frame_trace service_frame wall={:.2} seq={} since_grab_ms={:.2}",
+                        crate::pipeline::wall_ms(),
+                        f.seq,
+                        mono_us.saturating_sub(f.timestamp_us) as f64 / 1000.0
+                    );
+                }
                 match captured_frame(&f, fds) {
                     Ok(frame) => match ctx.tx.try_send(Incoming { frame, seq: f.seq }) {
                         Ok(()) => {}

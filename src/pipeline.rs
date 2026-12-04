@@ -42,6 +42,23 @@ use crate::encode::EncoderConfig;
 use crate::error::MediaError;
 use crate::types::*;
 
+/// `LUNARIS_FRAME_TRACE=1`: one info line per captured and per encoded frame
+/// ("frame_trace ...") with the wall clock in ms since the epoch, to follow a
+/// frame from the screen to the viewer across machines (their clock offset
+/// is measured apart). Off by default: read once.
+pub fn frame_trace_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LUNARIS_FRAME_TRACE").is_ok_and(|v| v == "1"))
+}
+
+/// Wall clock in ms since the epoch (for frame_trace lines).
+pub fn wall_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or(0.0)
+}
+
 /// Events emitted by the running media pipeline.
 #[derive(Debug, Clone)]
 pub enum MediaEvent {
@@ -546,6 +563,16 @@ impl MediaPipeline {
                             let is_new_frame = !is_empty && captured.is_new_frame;
                             if is_new_frame {
                                 metrics_new_captures += 1;
+                                if frame_trace_enabled() {
+                                    // timestamp_us: when the capture produced
+                                    // it (wall clock for the capture service).
+                                    let now = wall_ms();
+                                    log::info!(
+                                        "frame_trace capture wall={:.2} age_ms={:.2}",
+                                        now,
+                                        now - captured.timestamp_us as f64 / 1000.0
+                                    );
+                                }
                             }
 
                             if !is_empty {
@@ -600,6 +627,16 @@ impl MediaPipeline {
                             match encoder.encode(&frame.buffer, pts) {
                                 Ok(encoded_frames) => {
                                     metrics_encode_time += encode_started.elapsed();
+                                    if frame_trace_enabled() {
+                                        log::info!(
+                                            "frame_trace encoded wall={:.2} encode_ms={:.2} new={} packets={} bytes={}",
+                                            wall_ms(),
+                                            encode_started.elapsed().as_secs_f64() * 1000.0,
+                                            frame.is_new_frame,
+                                            encoded_frames.len(),
+                                            encoded_frames.iter().map(|f| f.data.len()).sum::<usize>()
+                                        );
+                                    }
                                     for ef in encoded_frames {
                                         total_frames += 1;
                                         total_bytes += ef.data.len() as u64;
