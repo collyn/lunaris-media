@@ -193,6 +193,9 @@ pub struct DxgiCapture {
     /// (display_base.cpp:251-252), kept across `next_frame` calls.
     frame_pacing_group_start: Option<Instant>,
     frame_pacing_group_frames: u32,
+    /// When the wait for a frame outside a pacing group last ended or was
+    /// due to end: the next such wait ends one stream frame interval later.
+    idle_wait_due: Option<Instant>,
     sleep_overshoot_logger: SleepOvershootLogger,
     keep_awake: Option<KeepAwake>,
     factory: Option<IDXGIFactory1>,
@@ -231,6 +234,7 @@ impl DxgiCapture {
             client_frame_rate_adjusted: (60, 1),
             frame_pacing_group_start: None,
             frame_pacing_group_frames: 0,
+            idle_wait_due: None,
             sleep_overshoot_logger: SleepOvershootLogger::new(),
             keep_awake: None,
             factory: None,
@@ -692,6 +696,23 @@ impl DxgiCapture {
             None
         };
 
+        // LUNARIS_FRAME_TRACE=1: how long the picture had been on the screen
+        // when it was taken. The pipeline's "capture" line is written after
+        // this returns, so the time a picture waits for the capture (behind a
+        // pacing sleep or an encode) only shows here.
+        if crate::pipeline::frame_trace_enabled() {
+            log::info!(
+                "frame_trace dxgi wall={:.2} present_age_ms={:.2} picture={} accumulated={}",
+                crate::pipeline::wall_ms(),
+                frame_timestamp.map_or(-1.0, |t| Instant::now()
+                    .saturating_duration_since(t)
+                    .as_secs_f64()
+                    * 1000.0),
+                frame_update_flag as u8,
+                frame_info.AccumulatedFrames
+            );
+        }
+
         // Adaptation: Sunshine fetches the texture only when `frame_update_flag`
         // and otherwise forwards its saved last image with the cursor blended
         // in. Lunaris draws the cursor into every copied frame (CPU path), so a
@@ -955,10 +976,11 @@ impl ScreenCapture for DxgiCapture {
         self.height = (rect.bottom - rect.top) as u32;
 
         log::info!(
-            "DXGI: Starting capture on output {} ({}x{})",
+            "DXGI: Starting capture on output {} ({}x{}, {:.2} Hz)",
             output_index,
             self.width,
-            self.height
+            self.height,
+            found.refresh_rate.0 as f64 / found.refresh_rate.1.max(1) as f64
         );
 
         let duplication = found.duplication;
@@ -1062,6 +1084,8 @@ impl ScreenCapture for DxgiCapture {
                 // We missed next frame time, invalidating current frame pacing group
                 self.frame_pacing_group_start = None;
                 self.frame_pacing_group_frames = 0;
+                // The wait below counts from the frame time that was missed.
+                self.idle_wait_due = Some(sleep_target);
                 status = Some(Snapshot::Timeout);
             } else {
                 // Safety cap (not in Sunshine): never sleep longer than the
@@ -1085,6 +1109,11 @@ impl ScreenCapture for DxgiCapture {
                 } else {
                     self.frame_pacing_group_start = None;
                     self.frame_pacing_group_frames = 0;
+                    // No frame at its time: the wait below gives the screen
+                    // one more interval from that time before the stream is
+                    // padded (not from an older wait, which would be due
+                    // now and pad at once, on top of the frame about to come).
+                    self.idle_wait_due = Some(sleep_target);
                 }
                 status = Some(snap);
             }
@@ -1100,7 +1129,41 @@ impl ScreenCapture for DxgiCapture {
         if matches!(status, Some(Snapshot::Timeout)) || self.frame_pacing_group_start.is_none() {
             let interval =
                 Duration::from_nanos(1_000_000_000 / self.client_frame_rate.max(1) as u64);
-            status = Some(self.snapshot(interval.min(Duration::from_millis(200)))?);
+            // The wait ends one interval after the previous one did, not
+            // one interval from now: the caller encodes and sends the
+            // padding frame on this thread between two calls, and that time
+            // must come out of the wait. Counted from now, a still screen
+            // came out at 1 / (interval + encode time): 26 frames a second
+            // for a 75 fps stream with a 20 ms encode.
+            let now = Instant::now();
+            let due = self
+                .idle_wait_due
+                .map_or(now + interval, |previous| (previous + interval).max(now));
+            let due = due.min(now + Duration::from_millis(200));
+            // `snapshot` can say "no frame" before the time is up (a pointer
+            // update ends `AcquireNextFrame`, and its timeout is in whole
+            // milliseconds): the wait goes on until it is due, or the padding
+            // frames would come faster than the stream's rate.
+            let snap = loop {
+                let wait = due.saturating_duration_since(Instant::now());
+                let snap = self.snapshot(wait)?;
+                if matches!(snap, Snapshot::Frame(..)) || Instant::now() >= due {
+                    break snap;
+                }
+                if wait < Duration::from_millis(1) {
+                    // Less than `AcquireNextFrame` can wait for.
+                    if let Some(timer) = &self.timer {
+                        timer.sleep_for(due.saturating_duration_since(Instant::now()));
+                    }
+                }
+            };
+            // A frame that came early starts the next interval when it came.
+            self.idle_wait_due = Some(if matches!(snap, Snapshot::Frame(..)) {
+                Instant::now().min(due)
+            } else {
+                due
+            });
+            status = Some(snap);
             if let Some(Snapshot::Frame(_, timestamp)) = &status {
                 self.frame_pacing_group_start = Some(match timestamp {
                     Some(t) => *t,

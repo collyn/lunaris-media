@@ -1060,12 +1060,20 @@ impl WindowsAmfEncoder {
         let mut stream = D3D11_VIDEO_PROCESSOR_STREAM::default();
         stream.Enable = true.into();
         stream.pInputSurface = ManuallyDrop::new(Some(input_view));
-        let streams = [stream];
-        unsafe {
-            video_context
-                .VideoProcessorBlt(&processor, &output_view, self.frame_count as u32, &streams)
-                .map_err(|e| MediaError::EncodeError(format!("VideoProcessorBlt failed: {e}")))?;
-        }
+        let mut streams = [stream];
+        let blt = unsafe {
+            video_context.VideoProcessorBlt(
+                &processor,
+                &output_view,
+                self.frame_count as u32,
+                &streams,
+            )
+        };
+        // The stream holds a reference to the input view (`ManuallyDrop`):
+        // it is released here, or one view would leak per frame.
+        // SAFETY: set above, dropped once, not used afterwards.
+        unsafe { ManuallyDrop::drop(&mut streams[0].pInputSurface) };
+        blt.map_err(|e| MediaError::EncodeError(format!("VideoProcessorBlt failed: {e}")))?;
         if self.flush_each_frame {
             if let Some(context) = &self.d3d_context {
                 unsafe { context.Flush() };

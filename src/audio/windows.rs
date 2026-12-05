@@ -28,14 +28,9 @@ pub struct WindowsAudioCapture {
 
 impl WindowsAudioCapture {
     pub fn new() -> Result<Self, MediaError> {
-        use cpal::traits::HostTrait;
-        let host = cpal::default_host();
-        let _device = host.default_output_device().ok_or_else(|| {
-            MediaError::AudioError(
-                "No default output device found for WASAPI loopback capture.".into(),
-            )
-        })?;
-
+        // A computer without an audio output still has a screen to stream:
+        // the missing device is found, and said, when the capture starts
+        // (`run_audio_stream`), which only ends the audio.
         Ok(Self {
             frame_rx: None,
             stream_thread: None,

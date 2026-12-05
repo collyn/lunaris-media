@@ -1788,7 +1788,9 @@ impl FfmpegEncoder {
         let ret = unsafe { ffi::avcodec_open2(codec_ctx, codec, ptr::null_mut()) };
         if ret < 0 {
             *open_failed = true;
-            log::error!(
+            // A warning: the next candidate is tried, and the caller reports
+            // it when none opens.
+            log::warn!(
                 "avcodec_open2 failed for '{}': {} (e.g. NVENC session limit)",
                 encoder_name,
                 ret
@@ -3150,15 +3152,23 @@ impl VideoEncoder for FfmpegEncoder {
                                 stream.Enable = true.into();
                                 stream.pInputSurface =
                                     std::mem::ManuallyDrop::new(Some(input_view.clone()));
-                                let streams = [stream];
+                                let mut streams = [stream];
 
-                                video_context
-                                    .VideoProcessorBlt(video_processor, output_view, 0, &streams)
-                                    .map_err(|e| {
-                                        MediaError::EncodeError(format!(
-                                            "VideoProcessorBlt failed: {e}"
-                                        ))
-                                    })?;
+                                let blt = video_context.VideoProcessorBlt(
+                                    video_processor,
+                                    output_view,
+                                    0,
+                                    &streams,
+                                );
+                                // The stream holds a reference to the input
+                                // view: released here, or one reference
+                                // would leak per frame.
+                                std::mem::ManuallyDrop::drop(&mut streams[0].pInputSurface);
+                                blt.map_err(|e| {
+                                    MediaError::EncodeError(format!(
+                                        "VideoProcessorBlt failed: {e}"
+                                    ))
+                                })?;
                                 (*context).Flush();
                             }
                             Ok(())

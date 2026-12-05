@@ -12,6 +12,31 @@
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub mod d3d11_rgb_to_nv12;
 pub mod ffmpeg;
+// The native NVENC encoder's configuration and the NVENC API bindings it
+// fills. Used by windows_nvenc.rs; compiled for the tests everywhere (the
+// configuration is pure, and the bindings' layout assertions hold on any
+// 64-bit target).
+#[cfg(any(target_os = "windows", test))]
+mod nvenc_config;
+// The same configuration against a real NVIDIA driver (ignored tests).
+#[cfg(all(test, target_os = "linux"))]
+mod nvenc_hw_test;
+// The Windows encoder itself against a real NVIDIA driver (ignored tests).
+#[cfg(all(test, target_os = "windows"))]
+mod nvenc_d3d11_hw_test;
+#[cfg(any(target_os = "windows", test))]
+mod nvenc_sys;
+// The native Quick Sync encoder's configuration and the VPL API bindings it
+// fills. Used by windows_qsv.rs; compiled for the tests everywhere (the
+// configuration is pure, and the bindings' layout assertions hold on any
+// 64-bit target).
+#[cfg(any(target_os = "windows", test))]
+mod qsv_config;
+#[cfg(any(target_os = "windows", test))]
+mod qsv_sys;
+// The same configuration against a real Intel driver (ignored tests).
+#[cfg(all(test, target_os = "linux"))]
+mod qsv_hw_test;
 pub mod sunshine_tables;
 #[cfg(target_os = "linux")]
 pub mod vaapi_dmabuf;
@@ -182,8 +207,10 @@ impl WindowsAutoEncoder {
         config.d3d11_device.is_some() && config.d3d11_context.is_some()
     }
 
-    fn supports_native_d3d11_h264(config: &EncoderConfig) -> bool {
-        config.codec == VideoCodec::H264 && Self::has_d3d11_pair(config)
+    /// The native NVENC encoder takes H.264, HEVC and AV1; whether the GPU
+    /// has the codec it finds out when it opens its session.
+    fn supports_native_d3d11_nvenc(config: &EncoderConfig) -> bool {
+        nvenc_config::supports_codec(config.codec) && Self::has_d3d11_pair(config)
     }
 
     fn supports_native_d3d11_amf(config: &EncoderConfig) -> bool {
@@ -201,7 +228,7 @@ impl WindowsAutoEncoder {
     }
 
     fn should_try_native_nvenc(config: &EncoderConfig) -> bool {
-        if config.force_ffmpeg || !Self::supports_native_d3d11_h264(config) {
+        if config.force_ffmpeg || !Self::supports_native_d3d11_nvenc(config) {
             return false;
         }
 
@@ -260,11 +287,22 @@ impl VideoEncoder for WindowsAutoEncoder {
                     self.backend = Some(WindowsEncoderBackend::NativeNvenc(encoder));
                     return Ok(());
                 }
+                Err(err) if nvenc_config::is_no_encoder_error(&err.to_string()) => {
+                    // The GPU has no encoder for this codec (AV1 on an older
+                    // card): nothing failed, and FFmpeg's encoder for the
+                    // same GPU would only be refused the same way.
+                    log::info!("Native Windows NVENC: {}", err);
+                    return Err(err);
+                }
                 Err(err) => {
                     log::warn!("Native Windows NVENC initialization failed: {}", err);
                 }
             }
         }
+
+        // Set when FFmpeg was already asked and had nothing usable: asking
+        // it again below would only repeat its errors.
+        let mut ffmpeg_had_nothing = None;
 
         if Self::should_try_native_amf(config) {
             // AMD goes through FFmpeg's AMF encoders on D3D11 frames, as in
@@ -296,6 +334,7 @@ impl VideoEncoder for WindowsAutoEncoder {
                 }
                 Err(err) => {
                     log::warn!("FFmpeg AMF initialization failed: {}", err);
+                    ffmpeg_had_nothing = Some(err);
                 }
             }
             match windows_amf::WindowsAmfEncoder::new().and_then(|mut encoder| {
@@ -329,23 +368,46 @@ impl VideoEncoder for WindowsAutoEncoder {
             }
         }
 
-        let adapter = Self::detected_d3d11_hw(config);
-        let reason = match (config.preferred_hw, adapter) {
-            (Some(HwAccelType::Qsv), _) | (_, Some(HwAccelType::Qsv)) => {
-                "Native Intel/QSV Windows encoding requires libvpl.dll and successful initialization"
-            }
-            (Some(HwAccelType::Software), _) => {
-                "Software/FFmpeg encoding is not compiled on Windows"
-            }
-            (Some(HwAccelType::Nvenc), _) | (_, Some(HwAccelType::Nvenc)) => {
-                "Native NVENC requires a D3D11 device/context and successful NVENC initialization"
-            }
-            (Some(HwAccelType::Amf), _) | (_, Some(HwAccelType::Amf)) => {
-                "Native AMF requires a D3D11 device/context and successful AMF initialization"
-            }
-            _ => "No supported native Windows encoder was available",
+        // No native encoder fits this adapter (a virtual or basic display
+        // adapter, a GPU without the codec) or the one that fits did not
+        // start: FFmpeg picks what its build has, down to software H.264,
+        // which reads the captured texture back to memory. A slow stream is
+        // better than none.
+        let fallback = match ffmpeg_had_nothing {
+            Some(err) => Err(err),
+            None => ffmpeg::FfmpegEncoder::new().and_then(|mut encoder| {
+                encoder.initialize(config)?;
+                Ok(encoder)
+            }),
         };
-        Err(MediaError::EncoderInitFailed(reason.into()))
+        match fallback {
+            Ok(encoder) => {
+                log::warn!(
+                    "No native Windows encoder started (none fits the adapter, or the one that fits failed: see above): using FFmpeg's {}",
+                    encoder.encoder_info().name
+                );
+                self.backend = Some(WindowsEncoderBackend::Ffmpeg(encoder));
+                Ok(())
+            }
+            Err(err) => {
+                let adapter = Self::detected_d3d11_hw(config);
+                let native = match (config.preferred_hw, adapter) {
+                    (Some(HwAccelType::Qsv), _) | (_, Some(HwAccelType::Qsv)) => {
+                        "native Intel/QSV encoding needs libvpl.dll and a successful initialization"
+                    }
+                    (Some(HwAccelType::Nvenc), _) | (_, Some(HwAccelType::Nvenc)) => {
+                        "native NVENC needs a D3D11 device/context and a successful initialization"
+                    }
+                    (Some(HwAccelType::Amf), _) | (_, Some(HwAccelType::Amf)) => {
+                        "native AMF needs a D3D11 device/context and a successful initialization"
+                    }
+                    _ => "no native Windows encoder fits this adapter",
+                };
+                Err(MediaError::EncoderInitFailed(format!(
+                    "{native}; FFmpeg had no usable encoder either ({err})"
+                )))
+            }
+        }
     }
 
     fn encode(
@@ -959,7 +1021,7 @@ pub fn list_available_encoders() -> Vec<EncoderInfo> {
             encoders.push(EncoderInfo {
                 name: "native_nvenc_d3d11".to_string(),
                 hw_type: HwAccelType::Nvenc,
-                supported_codecs: vec![VideoCodec::H264, VideoCodec::H265],
+                supported_codecs: vec![VideoCodec::H264, VideoCodec::H265, VideoCodec::AV1],
             });
         }
         if windows_amf::WindowsAmfEncoder::is_available() {
