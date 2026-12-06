@@ -1862,6 +1862,9 @@ impl FfmpegEncoder {
             (*self.sw_frame).height = config.height as libc::c_int;
             let sw_format = match hw_type {
                 HwAccelType::Nvenc => ffi::AVPixelFormat::AV_PIX_FMT_BGRA,
+                // What the encoder was opened for: a 4:2:0 frame handed
+                // to x264 opened for 4:4:4 fails every encode.
+                HwAccelType::Software if config.yuv444 => ffi::AVPixelFormat::AV_PIX_FMT_YUV444P,
                 HwAccelType::Software => ffi::AVPixelFormat::AV_PIX_FMT_YUV420P,
                 _ => ffi::AVPixelFormat::AV_PIX_FMT_NV12,
             };
@@ -2764,6 +2767,12 @@ impl VideoEncoder for FfmpegEncoder {
 
                         let sw_format = match hw_type {
                             HwAccelType::Nvenc => ffi::AVPixelFormat::AV_PIX_FMT_BGRA,
+                            // As the encoder was opened (initialize()): the
+                            // Windows software encoder got 4:2:0 frames for
+                            // a 4:4:4 stream and encoded none of them.
+                            HwAccelType::Software if config.yuv444 => {
+                                ffi::AVPixelFormat::AV_PIX_FMT_YUV444P
+                            }
                             HwAccelType::Software => ffi::AVPixelFormat::AV_PIX_FMT_YUV420P,
                             _ => ffi::AVPixelFormat::AV_PIX_FMT_NV12,
                         };
