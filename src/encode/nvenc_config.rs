@@ -135,6 +135,11 @@ pub const INPUT_FORMAT: sys::NV_ENC_BUFFER_FORMAT = sys::NV_ENC_BUFFER_FORMAT_NV
 /// sample per pixel), filled by the same video processor.
 pub const INPUT_FORMAT_444: sys::NV_ENC_BUFFER_FORMAT = sys::NV_ENC_BUFFER_FORMAT_AYUV;
 
+/// The input format of a 4:4:4 stream where the video processor writes no
+/// AYUV (NVIDIA's does not): BGRA pictures, which the encoder converts
+/// itself, to the colourspace of the stream's colour description.
+pub const INPUT_FORMAT_444_RGB: sys::NV_ENC_BUFFER_FORMAT = sys::NV_ENC_BUFFER_FORMAT_ARGB;
+
 /// Whether the native encoder has a codec at all. Whether the GPU has it is
 /// known once a session is open ([`session_params`]).
 pub fn supports_codec(codec: VideoCodec) -> bool {
@@ -157,15 +162,18 @@ pub struct StreamParams {
     /// Extensions) instead of one per four. Whether the GPU can is known
     /// once a session is open ([`GpuCaps::yuv444`]).
     pub yuv444: bool,
+    /// A 4:4:4 stream whose pictures are handed over as BGRA
+    /// ([`INPUT_FORMAT_444_RGB`]). Decided once a session is open.
+    pub rgb_input: bool,
 }
 
 impl StreamParams {
     /// The picture format NVENC is given for this stream.
     pub fn input_format(&self) -> sys::NV_ENC_BUFFER_FORMAT {
-        if self.yuv444 {
-            INPUT_FORMAT_444
-        } else {
-            INPUT_FORMAT
+        match (self.yuv444, self.rgb_input) {
+            (true, true) => INPUT_FORMAT_444_RGB,
+            (true, false) => INPUT_FORMAT_444,
+            (false, _) => INPUT_FORMAT,
         }
     }
 
@@ -203,6 +211,7 @@ impl StreamParams {
             bitrate_kbps: config.bitrate_kbps,
             colorspace,
             yuv444,
+            rgb_input: false,
         };
         (stream, downgrades)
     }
@@ -684,6 +693,7 @@ mod tests {
                 bit_depth: 8,
             },
             yuv444: false,
+            rgb_input: false,
         }
     }
 
@@ -774,6 +784,7 @@ mod tests {
                 bitrate_kbps: 25_000,
                 colorspace: config.colorspace,
                 yuv444: false,
+                rgb_input: false,
             }
         );
         assert!(downgrades.is_empty());
@@ -816,6 +827,11 @@ mod tests {
             });
             assert!(stream.yuv444);
             assert_eq!(stream.input_format(), sys::NV_ENC_BUFFER_FORMAT_AYUV);
+            let rgb = StreamParams {
+                rgb_input: true,
+                ..stream
+            };
+            assert_eq!(rgb.input_format(), sys::NV_ENC_BUFFER_FORMAT_ARGB);
             assert_eq!(stream.colorspace, base.colorspace);
             assert!(downgrades.is_empty());
         }

@@ -1256,6 +1256,7 @@ fn run(codec: VideoCodec, width: u32, height: u32, fps: u32, colorspace: StreamC
         bitrate_kbps: 8_000,
         colorspace,
         yuv444: false,
+        rgb_input: false,
     };
 
     let mut session = Session::open();
@@ -1420,6 +1421,7 @@ fn nvenc_hw_av1_offered_or_refused_cleanly() {
         bitrate_kbps: 8_000,
         colorspace: REC709_LIMITED,
         yuv444: false,
+        rgb_input: false,
     };
     let mut session = Session::open();
     let offered = nv::gpu_has_codec(&session.gpu_codecs(), VideoCodec::AV1);

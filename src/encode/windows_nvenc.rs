@@ -402,6 +402,27 @@ impl WindowsNvencEncoder {
         }
     }
 
+    /// The video processor copies (and scales) the frame without a colour
+    /// conversion: full-range RGB in, full-range RGB out.
+    fn set_video_processor_rgb_output(&self) {
+        if let (Some(context), Some(processor)) = (&self.video_context, &self.video_processor) {
+            let rgb_full = D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: 0 };
+            // SAFETY: the processor of this encoder's video context; the
+            // struct lives across the call.
+            unsafe { context.VideoProcessorSetOutputColorSpace(processor, &rgb_full) };
+        }
+    }
+
+    /// What the pictures handed to the encoder are, for the log.
+    pub fn input_name(&self) -> &'static str {
+        match self.session.as_ref().map(|s| s.stream.input_format()) {
+            Some(nv::INPUT_FORMAT_444_RGB) => "BGRA",
+            Some(nv::INPUT_FORMAT_444) => "AYUV",
+            Some(_) => "NV12",
+            None => "none",
+        }
+    }
+
     /// Fails unless the codec takes `format` pictures.
     fn check_input_format(
         &self,
@@ -432,10 +453,10 @@ impl WindowsNvencEncoder {
         if !formats.contains(&format) {
             return Err(MediaError::EncoderInitFailed(format!(
                 "NVENC does not take {} input for this codec",
-                if format == nv::INPUT_FORMAT_444 {
-                    "AYUV"
-                } else {
-                    "NV12"
+                match format {
+                    nv::INPUT_FORMAT_444_RGB => "BGRA",
+                    nv::INPUT_FORMAT_444 => "AYUV",
+                    _ => "NV12",
                 }
             )));
         }
@@ -474,23 +495,31 @@ impl WindowsNvencEncoder {
         if stream.yuv444 {
             // 4:4:4 needs the GPU's encoder to have it for this codec
             // (H.264 since the GTX 900 series, HEVC since the GTX 1000
-            // series), AYUV pictures taken by the driver, and a video
-            // processor that writes them. Without one of them the stream
-            // is 4:2:0, which every decoder of the 4:4:4 profile shows.
-            let missing = if !caps.yuv444 {
-                Some("this GPU's encoder has no 4:4:4 for the codec")
-            } else if self
-                .check_input_format(codec, nv::INPUT_FORMAT_444)
-                .is_err()
-            {
-                Some("the driver takes no AYUV pictures")
-            } else if !self.video_processor_writes(DXGI_FORMAT_AYUV) {
-                Some("the D3D11 video processor writes no AYUV")
+            // series) and pictures with a chroma sample per pixel: AYUV
+            // where the video processor writes it, else BGRA, which the
+            // encoder converts itself. Without them the stream is 4:2:0,
+            // which every decoder of the 4:4:4 profile shows.
+            let ayuv = self.check_input_format(codec, nv::INPUT_FORMAT_444).is_ok()
+                && self.video_processor_writes(DXGI_FORMAT_AYUV);
+            let bgra = self
+                .check_input_format(codec, nv::INPUT_FORMAT_444_RGB)
+                .is_ok()
+                && self.video_processor_writes(DXGI_FORMAT_B8G8R8A8_UNORM);
+            if !caps.yuv444 {
+                log::warn!(
+                    "Native NVENC: this GPU's encoder has no 4:4:4 for the codec; encoding 4:2:0"
+                );
+                stream.yuv444 = false;
+            } else if ayuv {
+                log::info!("Native NVENC 4:4:4: AYUV pictures from the video processor");
+            } else if bgra {
+                log::info!("Native NVENC 4:4:4: BGRA pictures, converted by the encoder");
+                stream.rgb_input = true;
+                self.set_video_processor_rgb_output();
             } else {
-                None
-            };
-            if let Some(missing) = missing {
-                log::warn!("Native NVENC: {missing}; encoding 4:2:0");
+                log::warn!(
+                    "Native NVENC: neither AYUV nor BGRA pictures can be made for the encoder; encoding 4:2:0"
+                );
                 stream.yuv444 = false;
             }
         }
@@ -586,10 +615,10 @@ impl WindowsNvencEncoder {
         let register_resource = nvenc_fn!(self.api, nvEncRegisterResource);
         let create_bitstream_buffer = nvenc_fn!(self.api, nvEncCreateBitstreamBuffer);
         for _ in 0..INPUT_RING_SIZE {
-            let format = if stream.yuv444 {
-                DXGI_FORMAT_AYUV
-            } else {
-                DXGI_FORMAT_NV12
+            let format = match stream.input_format() {
+                nv::INPUT_FORMAT_444_RGB => DXGI_FORMAT_B8G8R8A8_UNORM,
+                nv::INPUT_FORMAT_444 => DXGI_FORMAT_AYUV,
+                _ => DXGI_FORMAT_NV12,
             };
             let texture = Self::create_input_texture(device, stream.width, stream.height, format)?;
             let mut registration = nv::register_request(

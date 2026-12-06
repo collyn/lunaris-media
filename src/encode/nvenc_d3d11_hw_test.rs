@@ -517,6 +517,16 @@ fn chroma_picture(width: usize, height: usize) -> TestPicture {
 /// `nvenc-d3d11-<chroma>.<codec>`. Decode it where FFmpeg is at hand: the
 /// 4:4:4 one must be `yuv444p` and keep the red and blue columns apart.
 fn run_chroma(codec: VideoCodec, yuv444: bool) {
+    run_chroma_in(codec, yuv444, EncoderConfig::default().colorspace, "");
+}
+
+/// [`run_chroma`] in a colourspace; `tag` goes into the file's name.
+fn run_chroma_in(
+    codec: VideoCodec,
+    yuv444: bool,
+    colorspace: crate::colorspace::StreamColorspace,
+    tag: &str,
+) {
     let (width, height, fps) = (1280u32, 720u32, 30u32);
     let (device, context, adapter) = nvidia_device();
     let config = EncoderConfig {
@@ -526,6 +536,7 @@ fn run_chroma(codec: VideoCodec, yuv444: bool) {
         fps,
         bitrate_kbps: 30_000,
         yuv444,
+        colorspace,
         d3d11_device: Some(device.as_raw() as usize),
         d3d11_context: Some(context.as_raw() as usize),
         ..EncoderConfig::default()
@@ -533,9 +544,10 @@ fn run_chroma(codec: VideoCodec, yuv444: bool) {
     let mut encoder = WindowsNvencEncoder::new().expect("nvEncodeAPI64.dll");
     encoder.initialize(&config).expect("initialize");
     println!(
-        "{codec:?} asked {} on {adapter}: encoding {}",
+        "{codec:?} asked {} on {adapter}: encoding {} from {} pictures",
         if yuv444 { "4:4:4" } else { "4:2:0" },
         if encoder.yuv444() { "4:4:4" } else { "4:2:0" },
+        encoder.input_name(),
     );
     assert_eq!(
         encoder.yuv444(),
@@ -572,7 +584,7 @@ fn run_chroma(codec: VideoCodec, yuv444: bool) {
         _ => "h264",
     };
     let chroma = if yuv444 { "444" } else { "420" };
-    let path = output_path(&format!("nvenc-d3d11-{chroma}.{extension}"));
+    let path = output_path(&format!("nvenc-d3d11-{chroma}{tag}.{extension}"));
     std::fs::write(&path, &stream).expect("write the bitstream");
     println!("  {} bytes in {}", stream.len(), path.display());
 }
@@ -593,4 +605,22 @@ fn nvenc_d3d11_hw_chroma_hevc_444() {
 #[ignore = "needs an NVIDIA GPU"]
 fn nvenc_d3d11_hw_chroma_h264_420() {
     run_chroma(VideoCodec::H264, false);
+}
+
+/// The encoder converts the BGRA pictures of a 4:4:4 stream itself: it must
+/// convert to the colourspace the stream says it has.
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn nvenc_d3d11_hw_chroma_h264_444_rec601_full() {
+    use crate::colorspace::{Colorspace, StreamColorspace};
+    run_chroma_in(
+        VideoCodec::H264,
+        true,
+        StreamColorspace {
+            colorspace: Colorspace::Rec601,
+            full_range: true,
+            bit_depth: 8,
+        },
+        "-601full",
+    );
 }
