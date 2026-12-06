@@ -126,10 +126,14 @@ pub fn status_name(status: sys::NVENCSTATUS) -> String {
 // What is encoded
 // ---------------------------------------------------------------------------
 
-/// The input format of the native encoder. Its input ring is NV12 textures
-/// (8-bit 4:2:0) filled by the D3D11 video processor; there is no P010 or
-/// AYUV conversion in front of it, so nothing else can be offered.
+/// The input format of a 4:2:0 stream: the input ring is NV12 textures
+/// (8-bit 4:2:0) filled by the D3D11 video processor. There is no P010
+/// conversion in front of the encoder, so no 10-bit.
 pub const INPUT_FORMAT: sys::NV_ENC_BUFFER_FORMAT = sys::NV_ENC_BUFFER_FORMAT_NV12;
+
+/// The input format of a 4:4:4 stream: AYUV textures (8-bit, one chroma
+/// sample per pixel), filled by the same video processor.
+pub const INPUT_FORMAT_444: sys::NV_ENC_BUFFER_FORMAT = sys::NV_ENC_BUFFER_FORMAT_AYUV;
 
 /// Whether the native encoder has a codec at all. Whether the GPU has it is
 /// known once a session is open ([`session_params`]).
@@ -149,31 +153,46 @@ pub struct StreamParams {
     pub bitrate_kbps: u32,
     /// The colourspace the frames are converted to and the stream signals.
     pub colorspace: StreamColorspace,
+    /// One chroma sample per pixel (H.264 High 4:4:4 Predictive, HEVC Range
+    /// Extensions) instead of one per four. Whether the GPU can is known
+    /// once a session is open ([`GpuCaps::yuv444`]).
+    pub yuv444: bool,
 }
 
 impl StreamParams {
-    /// The stream for `config`, and what was asked for that the NV12 input
+    /// The picture format NVENC is given for this stream.
+    pub fn input_format(&self) -> sys::NV_ENC_BUFFER_FORMAT {
+        if self.yuv444 {
+            INPUT_FORMAT_444
+        } else {
+            INPUT_FORMAT
+        }
+    }
+
+    /// The stream for `config`, and what was asked for that this encoder
     /// cannot give (for the log).
     ///
-    /// An 8-bit colourspace is taken as requested. A request this encoder
-    /// cannot produce is not refused, because `encode/mod.rs` has no other
-    /// encoder to offer on an NVIDIA GPU after this one: 10-bit becomes
-    /// 8-bit Rec. 709 limited and 4:4:4 becomes 4:2:0, which is what this
-    /// encoder produced before for every request.
+    /// An 8-bit colourspace is taken as requested, and 4:4:4 for H.264 and
+    /// HEVC. A request this encoder cannot produce is not refused, because
+    /// `encode/mod.rs` has no other encoder to offer on an NVIDIA GPU after
+    /// this one: 10-bit becomes 8-bit Rec. 709 limited, and AV1 4:4:4
+    /// (which NVENC does not have) becomes 4:2:0.
     ///
     /// `config.low_latency` and `config.keyframe_interval` are not read:
     /// this encoder has one configuration, the low-latency one, with
     /// keyframes on request.
     pub fn from_config(config: &EncoderConfig) -> (Self, Vec<&'static str>) {
         let mut downgrades = Vec::new();
-        if config.yuv444 {
-            downgrades.push("YUV 4:4:4 is not available on the NV12 input; encoding 4:2:0");
+        let yuv444 = config.yuv444 && config.codec != VideoCodec::AV1;
+        if config.yuv444 && !yuv444 {
+            downgrades.push("NVENC has no AV1 4:4:4; encoding 4:2:0");
         }
         let colorspace = if config.colorspace.bit_depth == 8 {
             config.colorspace
         } else {
-            downgrades
-                .push("10-bit is not available on the NV12 input; encoding 8-bit Rec. 709 limited");
+            downgrades.push(
+                "10-bit is not available on the 8-bit input; encoding 8-bit Rec. 709 limited",
+            );
             crate::colorspace::from_client_config(crate::types::DEFAULT_ENCODER_CSC_MODE, 0, false)
         };
         let stream = Self {
@@ -183,6 +202,7 @@ impl StreamParams {
             fps: config.fps.max(1),
             bitrate_kbps: config.bitrate_kbps,
             colorspace,
+            yuv444,
         };
         (stream, downgrades)
     }
@@ -209,6 +229,8 @@ pub struct GpuCaps {
     pub cabac: bool,
     /// More than one frame in the decoded picture buffer.
     pub multiple_ref_frames: bool,
+    /// 4:4:4 encoding of this codec.
+    pub yuv444: bool,
 }
 
 impl GpuCaps {
@@ -221,6 +243,7 @@ impl GpuCaps {
             custom_vbv: query(sys::NV_ENC_CAPS_SUPPORT_CUSTOM_VBV_BUF_SIZE) != 0,
             cabac: query(sys::NV_ENC_CAPS_SUPPORT_CABAC) != 0,
             multiple_ref_frames: query(sys::NV_ENC_CAPS_SUPPORT_MULTIPLE_REF_FRAMES) != 0,
+            yuv444: query(sys::NV_ENC_CAPS_SUPPORT_YUV444_ENCODE) > 0,
         }
     }
 }
@@ -393,7 +416,11 @@ pub fn encode_config(
     let dpb_frames = |wanted: u32| if caps.multiple_ref_frames { wanted } else { 1 };
     match stream.codec {
         VideoCodec::H264 => {
-            config.profileGUID = sys::NV_ENC_H264_PROFILE_HIGH_GUID;
+            config.profileGUID = if stream.yuv444 {
+                sys::NV_ENC_H264_PROFILE_HIGH_444_GUID
+            } else {
+                sys::NV_ENC_H264_PROFILE_HIGH_GUID
+            };
             // SAFETY: `encodeCodecConfig` is a union of plain-data structs
             // (integers and pointers; every bit pattern is valid). The H.264
             // member is the one NVENC reads for the H.264 codec GUID.
@@ -411,10 +438,17 @@ pub fn encode_config(
             };
             h264.maxNumRefFrames = dpb_frames(DPB_FRAMES_H26X);
             h264.numRefL0 = sys::NV_ENC_NUM_REF_FRAMES_1;
-            describe_colour(&mut h264.h264VUIParameters, &stream.colorspace);
+            if stream.yuv444 {
+                h264.chromaFormatIDC = CHROMA_FORMAT_IDC_444;
+            }
+            describe_colour(&mut h264.h264VUIParameters, stream);
         }
         VideoCodec::H265 => {
-            config.profileGUID = sys::NV_ENC_CODEC_PROFILE_AUTOSELECT_GUID;
+            config.profileGUID = if stream.yuv444 {
+                sys::NV_ENC_HEVC_PROFILE_FREXT_GUID
+            } else {
+                sys::NV_ENC_CODEC_PROFILE_AUTOSELECT_GUID
+            };
             // SAFETY: as for H.264; the HEVC member is the one NVENC reads
             // for the HEVC codec GUID.
             let hevc = unsafe { &mut config.encodeCodecConfig.hevcConfig };
@@ -425,7 +459,10 @@ pub fn encode_config(
             hevc.sliceModeData = 1;
             hevc.maxNumRefFramesInDPB = dpb_frames(DPB_FRAMES_H26X);
             hevc.numRefL0 = sys::NV_ENC_NUM_REF_FRAMES_1;
-            describe_colour(&mut hevc.hevcVUIParameters, &stream.colorspace);
+            if stream.yuv444 {
+                hevc.set_chromaFormatIDC(CHROMA_FORMAT_IDC_444);
+            }
+            describe_colour(&mut hevc.hevcVUIParameters, stream);
         }
         VideoCodec::AV1 => {
             config.profileGUID = sys::NV_ENC_CODEC_PROFILE_AUTOSELECT_GUID;
@@ -452,14 +489,15 @@ pub fn encode_config(
     config
 }
 
+/// `chroma_format_idc` of a 4:4:4 stream. A 4:2:0 stream keeps the
+/// preset's (1).
+const CHROMA_FORMAT_IDC_444: u32 = 3;
+
 /// Writes the stream's colourspace into the VUI of an H.264 or HEVC stream
 /// (the two share the struct). NVENC's VUI enums are the H.273 code points,
 /// the same numbers [`crate::colorspace::codec_colorspace`] gives.
-fn describe_colour(
-    vui: &mut sys::NV_ENC_CONFIG_H264_VUI_PARAMETERS,
-    colorspace: &StreamColorspace,
-) {
-    let colour = crate::colorspace::codec_colorspace(colorspace);
+fn describe_colour(vui: &mut sys::NV_ENC_CONFIG_H264_VUI_PARAMETERS, stream: &StreamParams) {
+    let colour = crate::colorspace::codec_colorspace(&stream.colorspace);
     vui.videoSignalTypePresentFlag = 1;
     vui.videoFormat = sys::NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;
     vui.videoFullRangeFlag = colour.full_range as u32;
@@ -468,8 +506,8 @@ fn describe_colour(
     vui.transferCharacteristics = colour.transfer as _;
     vui.colourMatrix = colour.matrix as _;
     // 4:2:0 chroma sited left (type 0), the H.264 / HEVC default, stated
-    // explicitly.
-    vui.chromaSampleLocationFlag = 1;
+    // explicitly. 4:4:4 has a chroma sample on every pixel: nothing to say.
+    vui.chromaSampleLocationFlag = (!stream.yuv444) as u32;
     vui.chromaSampleLocationTop = 0;
     vui.chromaSampleLocationBot = 0;
     // The bitstream restrictions tell the decoder there is no reordering, so
@@ -523,7 +561,7 @@ pub fn register_request(
         width: stream.width,
         height: stream.height,
         resourceToRegister: resource,
-        bufferFormat: INPUT_FORMAT,
+        bufferFormat: stream.input_format(),
         bufferUsage: sys::NV_ENC_INPUT_IMAGE,
         ..Default::default()
     }
@@ -621,6 +659,7 @@ mod tests {
         custom_vbv: true,
         cabac: true,
         multiple_ref_frames: true,
+        yuv444: true,
     };
 
     const BARE: GpuCaps = GpuCaps {
@@ -629,6 +668,7 @@ mod tests {
         custom_vbv: false,
         cabac: false,
         multiple_ref_frames: false,
+        yuv444: false,
     };
 
     fn stream(codec: VideoCodec, bitrate_kbps: u32, fps: u32) -> StreamParams {
@@ -643,6 +683,7 @@ mod tests {
                 full_range: false,
                 bit_depth: 8,
             },
+            yuv444: false,
         }
     }
 
@@ -732,6 +773,7 @@ mod tests {
                 fps: 120,
                 bitrate_kbps: 25_000,
                 colorspace: config.colorspace,
+                yuv444: false,
             }
         );
         assert!(downgrades.is_empty());
@@ -765,12 +807,26 @@ mod tests {
         assert_eq!(stream.colorspace, rec601_full);
         assert!(downgrades.is_empty());
 
-        // 4:4:4: 4:2:0 in the requested colourspace, and a note.
+        // 4:4:4: as requested for H.264 and HEVC, on AYUV input.
+        for codec in [VideoCodec::H264, VideoCodec::H265] {
+            let (stream, downgrades) = StreamParams::from_config(&EncoderConfig {
+                codec,
+                yuv444: true,
+                ..base.clone()
+            });
+            assert!(stream.yuv444);
+            assert_eq!(stream.input_format(), sys::NV_ENC_BUFFER_FORMAT_AYUV);
+            assert_eq!(stream.colorspace, base.colorspace);
+            assert!(downgrades.is_empty());
+        }
+        // AV1 4:4:4: NVENC has none; 4:2:0 and a note.
         let (stream, downgrades) = StreamParams::from_config(&EncoderConfig {
+            codec: VideoCodec::AV1,
             yuv444: true,
             ..base.clone()
         });
-        assert_eq!(stream.colorspace, base.colorspace);
+        assert!(!stream.yuv444);
+        assert_eq!(stream.input_format(), INPUT_FORMAT);
         assert_eq!(downgrades.len(), 1);
 
         // 10-bit HDR: 8-bit Rec. 709 limited, and a note.
@@ -793,6 +849,53 @@ mod tests {
         assert_eq!(downgrades.len(), 1);
     }
 
+    /// 4:4:4: the profile that has it, `chroma_format_idc` 3, AYUV pictures
+    /// and no chroma siting; 4:2:0 keeps what it had.
+    #[test]
+    fn yuv444_profile_and_input() {
+        for codec in [VideoCodec::H264, VideoCodec::H265] {
+            for yuv444 in [false, true] {
+                let s = StreamParams {
+                    yuv444,
+                    ..stream(codec, 20_000, 60)
+                };
+                let (_, config) = configured(&s, &CAPABLE);
+                // SAFETY: the member encode_config wrote for the codec.
+                let (profile, idc, vui) = unsafe {
+                    match codec {
+                        VideoCodec::H264 => (
+                            sys::NV_ENC_H264_PROFILE_HIGH_444_GUID,
+                            config.encodeCodecConfig.h264Config.chromaFormatIDC,
+                            config.encodeCodecConfig.h264Config.h264VUIParameters,
+                        ),
+                        _ => (
+                            sys::NV_ENC_HEVC_PROFILE_FREXT_GUID,
+                            config.encodeCodecConfig.hevcConfig.chromaFormatIDC(),
+                            config.encodeCodecConfig.hevcConfig.hevcVUIParameters,
+                        ),
+                    }
+                };
+                assert_eq!(sys::guid_eq(&config.profileGUID, &profile), yuv444);
+                // The preset of these tests is all zeros; the driver's has 1.
+                assert_eq!(idc, if yuv444 { 3 } else { 0 });
+                assert_eq!(vui.chromaSampleLocationFlag, (!yuv444) as u32);
+                let request = register_request(
+                    &s,
+                    sys::NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX,
+                    core::ptr::null_mut(),
+                );
+                assert_eq!(
+                    request.bufferFormat,
+                    if yuv444 {
+                        sys::NV_ENC_BUFFER_FORMAT_AYUV
+                    } else {
+                        sys::NV_ENC_BUFFER_FORMAT_NV12
+                    }
+                );
+            }
+        }
+    }
+
     #[test]
     fn caps_from_driver_answers() {
         let caps = GpuCaps::from_query(|cap| match cap {
@@ -809,6 +912,7 @@ mod tests {
                 custom_vbv: false,
                 cabac: true,
                 multiple_ref_frames: false,
+                yuv444: false,
             }
         );
         // A driver that answers nothing (or nonsense) encodes nothing.

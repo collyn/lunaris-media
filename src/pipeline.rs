@@ -852,13 +852,15 @@ impl MediaPipeline {
         // Zero-copy: a DMA-BUF from the display GPU can only be consumed
         // without a copy by VAAPI on that same GPU. In "auto" mode prefer it
         // (other encoders remain as fallbacks via EGL readback).
-        // 4:4:4 needs NVENC (or the software encoder); VAAPI on AMD/Intel and
-        // QSV only encode 4:2:0, so don't steer towards them.
-        let yuv444 = stream.yuv444 && stream.codec == VideoCodec::H264;
+        // H.264 4:4:4 needs NVENC (or the software encoder); VAAPI on
+        // AMD/Intel and QSV only encode 4:2:0, so don't steer towards them.
+        // HEVC 4:4:4 is the native Windows NVENC encoder's; elsewhere the
+        // encoder the stream would have had encodes it 4:2:0. AV1: 4:2:0.
+        let yuv444 = stream.yuv444 && matches!(stream.codec, VideoCodec::H264 | VideoCodec::H265);
         if stream.yuv444 && !yuv444 {
-            log::warn!("YUV 4:4:4 is only supported with H.264; encoding 4:2:0");
+            log::warn!("YUV 4:4:4 is only supported with H.264 and HEVC; encoding 4:2:0");
         }
-        let preferred_hw = if yuv444 && preferred_hw.is_none() {
+        let preferred_hw = if yuv444 && stream.codec == VideoCodec::H264 && preferred_hw.is_none() {
             log::info!("YUV 4:4:4 requested — preferring NVENC (falls back to software)");
             Some(HwAccelType::Nvenc)
         } else if preferred_hw.is_none() && capture.delivers_dmabuf() {
@@ -903,7 +905,7 @@ impl MediaPipeline {
             encoder_info.name,
             encoder_info.hw_type,
             gpu_name.as_deref().unwrap_or("unknown GPU"),
-            if yuv444 { "4:4:4" } else { "4:2:0" }
+            if encoder.yuv444() { "4:4:4" } else { "4:2:0" }
         );
         let _ = event_tx
             .send(MediaEvent::EncoderStarted {

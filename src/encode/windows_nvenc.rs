@@ -241,7 +241,8 @@ impl NvencApi {
     }
 }
 
-/// An NV12 input texture registered with NVENC, and the bitstream buffer
+/// An input texture (NV12, or AYUV for 4:4:4) registered with NVENC, and
+/// the bitstream buffer
 /// its frames are encoded into.
 struct InputSlot {
     texture: ID3D11Texture2D,
@@ -388,8 +389,25 @@ impl WindowsNvencEncoder {
         })
     }
 
-    /// Fails unless the codec takes NV12 input.
-    fn check_nv12_input(&self, codec: sys::GUID) -> Result<(), MediaError> {
+    /// Whether the video processor can write `format` (it must, to fill the
+    /// input ring). `ensure_video_processor` has run.
+    fn video_processor_writes(&self, format: DXGI_FORMAT) -> bool {
+        let Some(enumerator) = self.video_enumerator.as_ref() else {
+            return false;
+        };
+        // SAFETY: an enumerator of this encoder's video device.
+        match unsafe { enumerator.CheckVideoProcessorFormat(format) } {
+            Ok(flags) => flags & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT.0 as u32 != 0,
+            Err(_) => false,
+        }
+    }
+
+    /// Fails unless the codec takes `format` pictures.
+    fn check_input_format(
+        &self,
+        codec: sys::GUID,
+        format: sys::NV_ENC_BUFFER_FORMAT,
+    ) -> Result<(), MediaError> {
         let get_count = nvenc_fn!(self.api, nvEncGetInputFormatCount);
         let get_formats = nvenc_fn!(self.api, nvEncGetInputFormats);
         let mut count = 0u32;
@@ -411,10 +429,15 @@ impl WindowsNvencEncoder {
         };
         check(status, "NvEncGetInputFormats").map_err(MediaError::EncoderInitFailed)?;
         formats.truncate(written as usize);
-        if !formats.contains(&nv::INPUT_FORMAT) {
-            return Err(MediaError::EncoderInitFailed(
-                "NVENC NV12 input not supported".into(),
-            ));
+        if !formats.contains(&format) {
+            return Err(MediaError::EncoderInitFailed(format!(
+                "NVENC does not take {} input for this codec",
+                if format == nv::INPUT_FORMAT_444 {
+                    "AYUV"
+                } else {
+                    "NV12"
+                }
+            )));
         }
         Ok(())
     }
@@ -429,10 +452,15 @@ impl WindowsNvencEncoder {
         config: &EncoderConfig,
         device_ptr: usize,
     ) -> Result<(), MediaError> {
-        let (stream, downgrades) = nv::StreamParams::from_config(config);
+        let (mut stream, downgrades) = nv::StreamParams::from_config(config);
         for downgrade in downgrades {
             log::warn!("Native NVENC: {downgrade}");
         }
+        // The conversion in front of the encoder is made now: whether it
+        // can fill 4:4:4 pictures decides what the session is opened for.
+        self.colorspace = stream.colorspace;
+        self.ensure_video_processor(config)
+            .map_err(|e| MediaError::EncoderInitFailed(e.to_string()))?;
 
         self.open_session(device_ptr)?;
         let gpu_codecs = self.gpu_codecs()?;
@@ -443,11 +471,34 @@ impl WindowsNvencEncoder {
             )));
         }
         let caps = self.gpu_caps(codec);
+        if stream.yuv444 {
+            // 4:4:4 needs the GPU's encoder to have it for this codec
+            // (H.264 since the GTX 900 series, HEVC since the GTX 1000
+            // series), AYUV pictures taken by the driver, and a video
+            // processor that writes them. Without one of them the stream
+            // is 4:2:0, which every decoder of the 4:4:4 profile shows.
+            let missing = if !caps.yuv444 {
+                Some("this GPU's encoder has no 4:4:4 for the codec")
+            } else if self
+                .check_input_format(codec, nv::INPUT_FORMAT_444)
+                .is_err()
+            {
+                Some("the driver takes no AYUV pictures")
+            } else if !self.video_processor_writes(DXGI_FORMAT_AYUV) {
+                Some("the D3D11 video processor writes no AYUV")
+            } else {
+                None
+            };
+            if let Some(missing) = missing {
+                log::warn!("Native NVENC: {missing}; encoding 4:2:0");
+                stream.yuv444 = false;
+            }
+        }
         let mut session_params = Box::new(
             nv::session_params(&stream, &gpu_codecs, &caps)
                 .map_err(MediaError::EncoderInitFailed)?,
         );
-        self.check_nv12_input(codec)?;
+        self.check_input_format(codec, stream.input_format())?;
 
         let get_preset_config = nvenc_fn!(self.api, nvEncGetEncodePresetConfigEx);
         let mut preset = Box::new(nv::preset_request());
@@ -476,7 +527,6 @@ impl WindowsNvencEncoder {
             "Native NVENC session: {caps:?}, VBV {} bits",
             encode_config.rcParams.vbvBufferSize
         );
-        self.colorspace = stream.colorspace;
         self.session = Some(SessionState {
             stream,
             caps,
@@ -490,13 +540,14 @@ impl WindowsNvencEncoder {
         device: &ID3D11Device,
         width: u32,
         height: u32,
+        format: DXGI_FORMAT,
     ) -> Result<ID3D11Texture2D, MediaError> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: width,
             Height: height,
             MipLevels: 1,
             ArraySize: 1,
-            Format: DXGI_FORMAT_NV12,
+            Format: format,
             SampleDesc: DXGI_SAMPLE_DESC {
                 Count: 1,
                 Quality: 0,
@@ -513,15 +564,15 @@ impl WindowsNvencEncoder {
                 .CreateTexture2D(&desc, None, Some(&mut texture))
                 .map_err(|e| {
                     MediaError::EncoderInitFailed(format!(
-                        "CreateTexture2D(NV12 input) failed: {e}"
+                        "CreateTexture2D(encoder input) failed: {e}"
                     ))
                 })?;
         }
         texture.ok_or_else(|| MediaError::EncoderInitFailed("CreateTexture2D returned None".into()))
     }
 
-    /// Fills the input ring: per slot an NV12 texture registered with the
-    /// session and a bitstream buffer.
+    /// Fills the input ring: per slot a texture (NV12, or AYUV for 4:4:4)
+    /// registered with the session, and a bitstream buffer.
     fn create_slots(&mut self) -> Result<(), MediaError> {
         let device = self
             .device
@@ -535,7 +586,12 @@ impl WindowsNvencEncoder {
         let register_resource = nvenc_fn!(self.api, nvEncRegisterResource);
         let create_bitstream_buffer = nvenc_fn!(self.api, nvEncCreateBitstreamBuffer);
         for _ in 0..INPUT_RING_SIZE {
-            let texture = Self::create_input_texture(device, stream.width, stream.height)?;
+            let format = if stream.yuv444 {
+                DXGI_FORMAT_AYUV
+            } else {
+                DXGI_FORMAT_NV12
+            };
+            let texture = Self::create_input_texture(device, stream.width, stream.height, format)?;
             let mut registration = nv::register_request(
                 &stream,
                 sys::NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX,
@@ -973,12 +1029,13 @@ impl VideoEncoder for WindowsNvencEncoder {
         self.warned_need_more_input = false;
 
         log::info!(
-            "Native Windows NVENC D3D11 initialized: {}x{} @{}fps {}kbps codec={:?} ({}, {} range)",
+            "Native Windows NVENC D3D11 initialized: {}x{} @{}fps {}kbps codec={:?} {} ({}, {} range)",
             config.width,
             config.height,
             config.fps,
             config.bitrate_kbps,
             self.codec,
+            if self.yuv444() { "4:4:4" } else { "4:2:0" },
             self.colorspace.colorspace.label(),
             if self.colorspace.full_range {
                 "full"
@@ -1125,6 +1182,12 @@ impl VideoEncoder for WindowsNvencEncoder {
         }
         log::debug!("Native NVENC frame rate changed to {fps}");
         Ok(())
+    }
+
+    fn yuv444(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| session.stream.yuv444)
     }
 
     fn encoder_info(&self) -> EncoderInfo {

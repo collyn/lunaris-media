@@ -187,6 +187,13 @@ pub const NV_ENC_H264_PROFILE_HIGH_444_GUID: GUID = guid(
     0x4960,
     [0xb8, 0x44, 0x33, 0x9b, 0x26, 0x1a, 0x7d, 0x52],
 );
+/// `nvEncodeAPI.h:204`: HEVC Range Extensions, the profile of 4:4:4.
+pub const NV_ENC_HEVC_PROFILE_FREXT_GUID: GUID = guid(
+    0x51ec32b5,
+    0x1b4c,
+    0x453c,
+    [0x9c, 0xbd, 0xb6, 0x16, 0xbd, 0x62, 0x13, 0x41],
+);
 /// `nvEncodeAPI.h:254`.
 pub const NV_ENC_PRESET_P1_GUID: GUID = guid(
     0xfc0a8d3e,

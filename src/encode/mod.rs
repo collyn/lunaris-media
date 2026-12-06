@@ -82,8 +82,9 @@ pub struct EncoderConfig {
     pub d3d11_device: Option<usize>,
     /// Optional Direct3D11 device context pointer (cast to usize) for Windows zero-copy GPU encoding.
     pub d3d11_context: Option<usize>,
-    /// Full-resolution chroma (YUV 4:4:4). H.264 only; supported by NVENC
-    /// (`high444p`) and libx264 (`yuv444p`). Other backends are skipped.
+    /// Full-resolution chroma (YUV 4:4:4). H.264: NVENC and libx264. HEVC:
+    /// the native Windows NVENC encoder. An encoder that cannot produce it
+    /// encodes 4:2:0 ([`VideoEncoder::yuv444`] says which it is).
     pub yuv444: bool,
     /// Colourspace, range and bit depth to convert to and to signal
     /// (Sunshine `encode_device->colorspace`, video.cpp:2040).
@@ -156,6 +157,12 @@ pub trait VideoEncoder: Send {
 
     /// Return metadata about this encoder instance.
     fn encoder_info(&self) -> EncoderInfo;
+
+    /// Whether the stream being produced is 4:4:4. A 4:4:4 request an
+    /// encoder cannot meet is encoded 4:2:0 (see each encoder).
+    fn yuv444(&self) -> bool {
+        false
+    }
 
     /// Flush any internally buffered frames.
     fn flush(&mut self) -> Result<Vec<EncodedVideoFrame>, MediaError>;
@@ -468,6 +475,14 @@ impl VideoEncoder for WindowsAutoEncoder {
         }
     }
 
+    fn yuv444(&self) -> bool {
+        match self.backend.as_ref() {
+            Some(WindowsEncoderBackend::NativeNvenc(encoder)) => encoder.yuv444(),
+            Some(WindowsEncoderBackend::Ffmpeg(encoder)) => encoder.yuv444(),
+            _ => false,
+        }
+    }
+
     fn flush(&mut self) -> Result<Vec<EncodedVideoFrame>, MediaError> {
         match self.backend.as_mut() {
             Some(WindowsEncoderBackend::NativeNvenc(encoder)) => encoder.flush(),
@@ -572,7 +587,7 @@ impl VideoEncoder for MacAutoEncoder {
         let wants_ffmpeg = config.force_ffmpeg
             || std::env::var("LUNARIS_MAC_ENCODER").is_ok_and(|v| v.eq_ignore_ascii_case("ffmpeg"));
         if !wants_ffmpeg
-            && !config.yuv444
+            && !(config.yuv444 && config.codec == VideoCodec::H264)
             && videotoolbox::VideoToolboxEncoder::supports(config.codec)
         {
             let mut encoder = videotoolbox::VideoToolboxEncoder::new();
@@ -621,6 +636,13 @@ impl VideoEncoder for MacAutoEncoder {
                 hw_type: HwAccelType::VideoToolbox,
                 supported_codecs: vec![],
             },
+        }
+    }
+
+    fn yuv444(&self) -> bool {
+        match self.backend.as_ref() {
+            Some(MacEncoderBackend::Ffmpeg(e)) => e.yuv444(),
+            _ => false,
         }
     }
 

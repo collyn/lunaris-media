@@ -481,3 +481,116 @@ fn nvenc_d3d11_hw_sessions_are_released() {
         // Dropped without shutdown(): Drop must do it.
     }
 }
+
+/// A picture that only 4:4:4 keeps: columns one pixel wide, red and blue in
+/// turn, on the left; plain red, green, blue, white and grey bars on the
+/// right (to check the colours after decoding).
+fn chroma_picture(width: usize, height: usize) -> TestPicture {
+    let mut picture = TestPicture::new(width, height);
+    const BARS: [[u8; 3]; 5] = [
+        [0, 0, 255],
+        [0, 255, 0],
+        [255, 0, 0],
+        [255, 255, 255],
+        [128, 128, 128],
+    ];
+    for y in 0..height {
+        for x in 0..width {
+            let bgr = if x < width / 2 {
+                if x % 2 == 0 {
+                    [0, 0, 255]
+                } else {
+                    [255, 0, 0]
+                }
+            } else {
+                BARS[(x - width / 2) * BARS.len() / (width - width / 2)]
+            };
+            let px = &mut picture.pixels[(y * width + x) * 4..][..4];
+            px[..3].copy_from_slice(&bgr);
+            px[3] = 255;
+        }
+    }
+    picture
+}
+
+/// 4:4:4 (or 4:2:0 for comparison) of the chroma picture, written to
+/// `nvenc-d3d11-<chroma>.<codec>`. Decode it where FFmpeg is at hand: the
+/// 4:4:4 one must be `yuv444p` and keep the red and blue columns apart.
+fn run_chroma(codec: VideoCodec, yuv444: bool) {
+    let (width, height, fps) = (1280u32, 720u32, 30u32);
+    let (device, context, adapter) = nvidia_device();
+    let config = EncoderConfig {
+        codec,
+        width,
+        height,
+        fps,
+        bitrate_kbps: 30_000,
+        yuv444,
+        d3d11_device: Some(device.as_raw() as usize),
+        d3d11_context: Some(context.as_raw() as usize),
+        ..EncoderConfig::default()
+    };
+    let mut encoder = WindowsNvencEncoder::new().expect("nvEncodeAPI64.dll");
+    encoder.initialize(&config).expect("initialize");
+    println!(
+        "{codec:?} asked {} on {adapter}: encoding {}",
+        if yuv444 { "4:4:4" } else { "4:2:0" },
+        if encoder.yuv444() { "4:4:4" } else { "4:2:0" },
+    );
+    assert_eq!(
+        encoder.yuv444(),
+        yuv444,
+        "this GPU has 4:4:4 for H.264 and HEVC (GTX 1000 series and later)"
+    );
+
+    let source = bgra_texture(&device, width, height);
+    chroma_picture(width as usize, height as usize).upload(&context, &source);
+    let mut stream = Vec::new();
+    let mut encode_ms = Vec::new();
+    for frame in 0..60u64 {
+        let buffer = GpuBuffer::D3D11Texture {
+            texture: source.as_raw(),
+            array_index: 0,
+        };
+        let started = Instant::now();
+        let packets = encoder
+            .encode(&buffer, frame * 1_000_000 / fps as u64)
+            .expect("encode");
+        encode_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(packets.len(), 1, "frame {frame}: one packet per frame");
+        assert_eq!(has_idr(&packets[0].data, codec), frame == 0);
+        stream.extend_from_slice(&packets[0].data);
+    }
+    // The rate still follows a change.
+    encoder.set_bitrate(10_000).expect("set_bitrate");
+    encoder.shutdown();
+    encode_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    println!("  encode() median {:.2} ms", encode_ms[encode_ms.len() / 2]);
+
+    let extension = match codec {
+        VideoCodec::H265 => "h265",
+        _ => "h264",
+    };
+    let chroma = if yuv444 { "444" } else { "420" };
+    let path = output_path(&format!("nvenc-d3d11-{chroma}.{extension}"));
+    std::fs::write(&path, &stream).expect("write the bitstream");
+    println!("  {} bytes in {}", stream.len(), path.display());
+}
+
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn nvenc_d3d11_hw_chroma_h264_444() {
+    run_chroma(VideoCodec::H264, true);
+}
+
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn nvenc_d3d11_hw_chroma_hevc_444() {
+    run_chroma(VideoCodec::H265, true);
+}
+
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn nvenc_d3d11_hw_chroma_h264_420() {
+    run_chroma(VideoCodec::H264, false);
+}

@@ -2535,6 +2535,23 @@ impl VideoEncoder for FfmpegEncoder {
             ));
         }
 
+        // 4:4:4 here is H.264 only (NVENC high444p, libx264): another codec
+        // is encoded 4:2:0 by the encoder it would have had without it.
+        let without_444;
+        let config = if config.yuv444 && config.codec != VideoCodec::H264 {
+            log::warn!(
+                "YUV 4:4:4 with {} is not available from FFmpeg's encoders; encoding 4:2:0",
+                config.codec
+            );
+            without_444 = EncoderConfig {
+                yuv444: false,
+                ..config.clone()
+            };
+            &without_444
+        } else {
+            config
+        };
+
         log::info!(
             "Initializing FFmpeg encoder: {}x{} {}fps {}kbps codec={} low_latency={}",
             config.width,
@@ -3854,6 +3871,10 @@ impl VideoEncoder for FfmpegEncoder {
         self.force_keyframe = true;
         log::debug!("FFmpeg target FPS updated to {}", fps);
         Ok(())
+    }
+
+    fn yuv444(&self) -> bool {
+        self.config.as_ref().is_some_and(|config| config.yuv444)
     }
 
     fn encoder_info(&self) -> EncoderInfo {
