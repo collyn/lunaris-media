@@ -1573,6 +1573,19 @@ fn is_buffer_black(data: &[u8]) -> bool {
     true
 }
 
+/// The DXGI output index (display id) of the monitor at `rect` on the
+/// desktop, among the outputs of the adapter the capture uses.
+/// The display id (DXGI output index, as `list_displays` gives it) of the
+/// monitor at `rect` (left, top, right, bottom).
+pub fn dxgi_output_for_rect(rect: (i32, i32, i32, i32)) -> Option<String> {
+    let (device, _context) = DxgiCapture::create_d3d11_device().ok()?;
+    let outputs = DxgiCapture::enumerate_outputs(&device).ok()?;
+    outputs.iter().position(|(_, desc)| {
+        let r = desc.DesktopCoordinates;
+        (r.left, r.top, r.right, r.bottom) == rect
+    }).map(|i| i.to_string())
+}
+
 pub struct WindowsScreenCapture {
     dxgi: Option<DxgiCapture>,
     gdi: Option<GdiCapture>,
@@ -1591,6 +1604,17 @@ pub struct WindowsScreenCapture {
     /// does not pace), the wrapper has to keep that promise.
     promised_pacing: std::sync::atomic::AtomicBool,
     gdi_next_due: Option<tokio::time::Instant>,
+    /// `window:<hwnd>` ids: one application window (Windows.Graphics.Capture,
+    /// through a helper when this process is SYSTEM).
+    window: Option<Box<dyn ScreenCapture + Sync>>,
+    /// The window of a `window:<hwnd>` id (0: a monitor is captured).
+    window_hwnd: isize,
+    /// That window covers its monitor (fullscreen, a game): the monitor is
+    /// captured instead, with DXGI, until it no longer does.
+    window_fullscreen: bool,
+    /// Since when the window's fullscreen state differs from the captured
+    /// one (a change is acted on once it has lasted a moment).
+    fullscreen_change_since: Option<Instant>,
 }
 
 impl WindowsScreenCapture {
@@ -1611,6 +1635,10 @@ impl WindowsScreenCapture {
             dxgi_showed_picture: false,
             promised_pacing: std::sync::atomic::AtomicBool::new(false),
             gdi_next_due: None,
+            window: None,
+            window_hwnd: 0,
+            window_fullscreen: false,
+            fullscreen_change_since: None,
         })
     }
 }
@@ -1627,6 +1655,130 @@ impl ScreenCapture for WindowsScreenCapture {
     }
 
     async fn start(&mut self, display_id: &str, config: &StreamConfig) -> Result<(), MediaError> {
+        if let Some(hwnd) = crate::capture::windows_wgc::parse_window_id(display_id) {
+            self.window_hwnd = hwnd;
+            self.fullscreen_change_since = None;
+            if let Some(rect) = crate::capture::windows_wgc::fullscreen_monitor_rect(hwnd) {
+                if let Some(output) = dxgi_output_for_rect(rect) {
+                    log::info!(
+                        "Window {hwnd} covers its monitor (fullscreen): capturing the monitor, output {output}"
+                    );
+                    self.window_fullscreen = true;
+                    self.start_monitor(&output, config).await?;
+                    // Input to this stream goes to that monitor.
+                    crate::input::note_windows_display_rect(display_id, rect);
+                    return Ok(());
+                }
+                log::info!("Window {hwnd} is fullscreen on a monitor DXGI does not list here: capturing the window");
+            }
+            self.window_fullscreen = false;
+            if self.window.is_none() {
+                self.window = Some(crate::capture::wgc_helper::create_window_capture()?);
+            }
+            self.display_id = display_id.to_string();
+            self.config = Some(config.clone());
+            return self.window.as_mut().unwrap().start(display_id, config).await;
+        }
+        self.window = None;
+        self.window_hwnd = 0;
+        self.window_fullscreen = false;
+        self.start_monitor(display_id, config).await
+    }
+
+    async fn next_frame(&mut self) -> Result<CapturedFrame, MediaError> {
+        if self.window_hwnd != 0 {
+            if let Some(e) = self.window_state_change() {
+                return Err(e);
+            }
+            if !self.window_fullscreen {
+                if let Some(window) = self.window.as_mut() {
+                    return window.next_frame().await;
+                }
+            }
+        }
+        self.next_monitor_frame().await
+    }
+
+    async fn stop(&mut self) -> Result<(), MediaError> {
+        if self.window_mode() {
+            if let Some(window) = self.window.as_mut() {
+                return window.stop().await;
+            }
+        }
+        self.stop_monitor().await
+    }
+
+    fn paces_frames(&self) -> bool {
+        if let (true, Some(window)) = (self.window_mode(), &self.window) {
+            return window.paces_frames();
+        }
+        // GDI does not pace; DXGI does.
+        let paces =
+            !self.active_is_gdi && self.dxgi.as_ref().map_or(false, |dxgi| dxgi.paces_frames());
+        if paces {
+            self.promised_pacing
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        paces
+    }
+
+    async fn set_fps(&mut self, fps: u32) -> Result<(), MediaError> {
+        if let Some(config) = &mut self.config {
+            config.fps = fps;
+        }
+        if self.window_mode() {
+            if let Some(window) = self.window.as_mut() {
+                return window.set_fps(fps).await;
+            }
+        }
+        if !self.active_is_gdi {
+            if let Some(dxgi) = &mut self.dxgi {
+                return dxgi.set_fps(fps).await;
+            }
+        }
+        Ok(())
+    }
+
+    fn is_capturing(&self) -> bool {
+        if let (true, Some(window)) = (self.window_mode(), &self.window) {
+            return window.is_capturing();
+        }
+        if self.active_is_gdi {
+            self.gdi.as_ref().map_or(false, |gdi| gdi.is_capturing())
+        } else {
+            self.dxgi.as_ref().map_or(false, |dxgi| dxgi.is_capturing())
+        }
+    }
+
+    fn stream_size(&self) -> Option<(u32, u32)> {
+        if self.window_hwnd == 0 {
+            return None;
+        }
+        if self.window_mode() {
+            return self.window.as_ref().and_then(|w| w.stream_size());
+        }
+        // A fullscreen window: its monitor's size.
+        if self.active_is_gdi {
+            self.gdi.as_ref().map(|g| (g.width, g.height))
+        } else {
+            self.dxgi.as_ref().map(|d| (d.width, d.height))
+        }
+    }
+
+    fn get_d3d11_device(&self) -> Option<(usize, usize)> {
+        if let (true, Some(window)) = (self.window_mode(), &self.window) {
+            return window.get_d3d11_device();
+        }
+        if self.active_is_gdi {
+            None
+        } else {
+            self.dxgi.as_ref().and_then(|dxgi| dxgi.get_d3d11_device())
+        }
+    }
+}
+
+impl WindowsScreenCapture {
+    async fn start_monitor(&mut self, display_id: &str, config: &StreamConfig) -> Result<(), MediaError> {
         self.display_id = display_id.to_string();
         self.config = Some(config.clone());
         self.black_frame_count = 0;
@@ -1665,7 +1817,7 @@ impl ScreenCapture for WindowsScreenCapture {
         Ok(())
     }
 
-    async fn next_frame(&mut self) -> Result<CapturedFrame, MediaError> {
+    async fn next_monitor_frame(&mut self) -> Result<CapturedFrame, MediaError> {
         if self.active_is_gdi {
             if self
                 .promised_pacing
@@ -1758,7 +1910,7 @@ impl ScreenCapture for WindowsScreenCapture {
         Ok(frame)
     }
 
-    async fn stop(&mut self) -> Result<(), MediaError> {
+    async fn stop_monitor(&mut self) -> Result<(), MediaError> {
         if self.active_is_gdi {
             if let Some(gdi) = &mut self.gdi {
                 gdi.stop().await?;
@@ -1771,43 +1923,34 @@ impl ScreenCapture for WindowsScreenCapture {
         Ok(())
     }
 
-    fn paces_frames(&self) -> bool {
-        // GDI does not pace; DXGI does.
-        let paces =
-            !self.active_is_gdi && self.dxgi.as_ref().map_or(false, |dxgi| dxgi.paces_frames());
-        if paces {
-            self.promised_pacing
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        paces
+    /// A `window:<hwnd>` stream that captures the window itself (not its
+    /// monitor).
+    fn window_mode(&self) -> bool {
+        self.window_hwnd != 0 && !self.window_fullscreen
     }
 
-    async fn set_fps(&mut self, fps: u32) -> Result<(), MediaError> {
-        if let Some(config) = &mut self.config {
-            config.fps = fps;
+    /// The window was closed, or went in or out of fullscreen for long
+    /// enough: the capture is re-initialised (`start` picks the source).
+    fn window_state_change(&mut self) -> Option<MediaError> {
+        let hwnd = self.window_hwnd;
+        if !crate::capture::windows_wgc::window_exists(hwnd) {
+            return Some(MediaError::SourceClosed);
         }
-        if !self.active_is_gdi {
-            if let Some(dxgi) = &mut self.dxgi {
-                return dxgi.set_fps(fps).await;
-            }
+        let fullscreen = crate::capture::windows_wgc::fullscreen_monitor_rect(hwnd).is_some();
+        if fullscreen == self.window_fullscreen {
+            self.fullscreen_change_since = None;
+            return None;
         }
-        Ok(())
-    }
-
-    fn is_capturing(&self) -> bool {
-        if self.active_is_gdi {
-            self.gdi.as_ref().map_or(false, |gdi| gdi.is_capturing())
-        } else {
-            self.dxgi.as_ref().map_or(false, |dxgi| dxgi.is_capturing())
+        let since = *self.fullscreen_change_since.get_or_insert_with(Instant::now);
+        if since.elapsed() < Duration::from_millis(400) {
+            return None;
         }
-    }
-
-    fn get_d3d11_device(&self) -> Option<(usize, usize)> {
-        if self.active_is_gdi {
-            None
-        } else {
-            self.dxgi.as_ref().and_then(|dxgi| dxgi.get_d3d11_device())
-        }
+        self.fullscreen_change_since = None;
+        log::info!(
+            "Window {hwnd} {} fullscreen: switching capture",
+            if fullscreen { "went" } else { "left" }
+        );
+        Some(MediaError::CaptureReinit)
     }
 }
 

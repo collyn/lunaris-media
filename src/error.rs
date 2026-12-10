@@ -36,6 +36,11 @@ pub enum MediaError {
     #[error("Encoder initialization failed: {0}")]
     EncoderInitFailed(String),
 
+    /// The captured source is gone for good (a window that was closed):
+    /// the pipeline ends instead of trying again.
+    #[error("The window was closed")]
+    SourceClosed,
+
     /// An error occurred during screen capture.
     #[error("Capture error: {0}")]
     CaptureError(String),

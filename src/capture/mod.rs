@@ -43,6 +43,12 @@ pub(crate) mod macos_sck;
 mod nvfbc;
 #[cfg(target_os = "windows")]
 pub mod windows;
+#[cfg(target_os = "windows")]
+pub mod windows_wgc;
+#[cfg(target_os = "windows")]
+pub mod wgc_helper;
+#[cfg(all(test, target_os = "windows"))]
+mod windows_wgc_hw_test;
 
 use crate::error::MediaError;
 use crate::types::*;
@@ -194,6 +200,15 @@ pub trait ScreenCapture: Send {
 
     /// Optional: Get the Direct3D11 device and context pointers (cast to usize) for Windows.
     fn get_d3d11_device(&self) -> Option<(usize, usize)> {
+        None
+    }
+
+    /// The size the source has, when the stream should follow it instead of
+    /// the size the viewer asked for (an application window: its size
+    /// changes, and stretching it to the viewer's screen would distort it).
+    /// The pipeline then encodes this size, scaled down to fit into the
+    /// requested one. `None` (monitors): the requested size.
+    fn stream_size(&self) -> Option<(u32, u32)> {
         None
     }
 }

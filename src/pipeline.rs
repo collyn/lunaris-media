@@ -67,6 +67,10 @@ pub enum MediaEvent {
         encoder: EncoderInfo,
         gpu_name: Option<String>,
         requested_encoder: Option<String>,
+        /// The picture's size: the stream's, or the source's when it is
+        /// smaller (a window, `follow_source_size`). Comes again when it
+        /// changes (the encoder is started again then).
+        size: Option<(u32, u32)>,
     },
     /// A new encoded video frame is available.
     VideoFrame(EncodedVideoFrame),
@@ -243,6 +247,10 @@ impl MediaPipeline {
 
         capture.start(&capture_display_id, &self.config).await?;
         log::info!("Screen capture started on '{}'", capture_display_id);
+        // The size the viewer asked for: a source that sets its own size
+        // (`stream_size`) is fitted into it.
+        let requested_size = (self.config.width, self.config.height);
+        self.follow_source_size(capture.as_ref(), requested_size);
 
         // 3. Initialize encoder
         Self::start_encoder(
@@ -504,6 +512,8 @@ impl MediaPipeline {
                         }
                         debug_assert!(restarted);
 
+                        // A window may have a new size (resized, or now a monitor).
+                        self.follow_source_size(capture.as_ref(), requested_size);
                         // New encoder session on the new capture device.
                         match encode::create_encoder() {
                             Ok(new_encoder) => encoder = new_encoder,
@@ -657,6 +667,11 @@ impl MediaPipeline {
                                     let _ = self.event_tx.try_send(MediaEvent::Error(e.to_string()));
                                 }
                             }
+                        }
+                        Err(MediaError::SourceClosed) => {
+                            // A window that was closed: nothing more to show.
+                            log::info!("The captured window was closed: the pipeline ends");
+                            break;
                         }
                         Err(e) => {
                             log::error!("Capture error: {}", e);
@@ -818,6 +833,22 @@ impl MediaPipeline {
         Ok(())
     }
 
+    /// Sets the stream size to the source's own size (`stream_size`),
+    /// scaled down to fit into `requested`, for sources that have one.
+    fn follow_source_size(&mut self, capture: &dyn capture::ScreenCapture, requested: (u32, u32)) {
+        if let Some(source) = capture.stream_size() {
+            let (w, h) = fit_stream_size(source, requested);
+            if (w, h) != (self.config.width, self.config.height) {
+                log::info!(
+                    "Stream size follows the source: {}x{} -> {}x{} (asked for {}x{})",
+                    source.0, source.1, w, h, requested.0, requested.1
+                );
+            }
+            self.config.width = w;
+            self.config.height = h;
+        }
+    }
+
     /// Build the encoder session on the running capture and report it.
     ///
     /// Used at start-up and after a capture re-initialisation (Sunshine builds
@@ -912,6 +943,7 @@ impl MediaPipeline {
                 encoder: encoder_info,
                 gpu_name,
                 requested_encoder: requested_encoder.clone(),
+                size: Some((stream.width, stream.height)),
             })
             .await;
         Ok(())
@@ -1041,5 +1073,37 @@ impl Drop for MediaPipeline {
     fn drop(&mut self) {
         log::info!("MediaPipeline dropped — signaling audio shutdown");
         self.audio_shutdown.store(true, Ordering::Relaxed);
+    }
+}
+
+/// `source` scaled down (never up) to fit into `bound`, aspect kept, even
+/// sizes for the encoders.
+pub(crate) fn fit_stream_size(source: (u32, u32), bound: (u32, u32)) -> (u32, u32) {
+    let (sw, sh) = (source.0.max(2) as u64, source.1.max(2) as u64);
+    let (bw, bh) = (bound.0.max(2) as u64, bound.1.max(2) as u64);
+    let (w, h) = if sw <= bw && sh <= bh {
+        (sw, sh)
+    } else if sw * bh > sh * bw {
+        (bw, (sh * bw / sw).max(2))
+    } else {
+        ((sw * bh / sh).max(2), bh)
+    };
+    ((w as u32 & !1).max(2), (h as u32 & !1).max(2))
+}
+
+#[cfg(test)]
+mod fit_stream_size_tests {
+    use super::fit_stream_size;
+
+    #[test]
+    fn smaller_source_keeps_its_size_made_even() {
+        assert_eq!(fit_stream_size((946, 633), (1920, 1080)), (946, 632));
+    }
+
+    #[test]
+    fn larger_source_is_scaled_down_keeping_aspect() {
+        assert_eq!(fit_stream_size((3840, 2160), (1920, 1080)), (1920, 1080));
+        assert_eq!(fit_stream_size((2000, 500), (1000, 1000)), (1000, 250));
+        assert_eq!(fit_stream_size((500, 2000), (1000, 1000)), (250, 1000));
     }
 }

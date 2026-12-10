@@ -1056,6 +1056,16 @@ impl InputInjector {
         let _ = display_id;
     }
 
+    /// The display id given to [`set_display`](Self::set_display).
+    pub fn display(&self) -> Option<String> {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        {
+            return self.display.lock().ok().and_then(|d| d.clone());
+        }
+        #[allow(unreachable_code)]
+        None
+    }
+
     /// Creates a new InputInjector.
     pub fn new() -> Option<Self> {
         #[cfg(target_os = "linux")]
