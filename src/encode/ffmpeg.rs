@@ -324,6 +324,10 @@ pub struct FfmpegEncoder {
     dmabuf_readback: Option<crate::capture::egl_import::EglImporter>,
     /// When `true`, the next encoded frame will be forced as a keyframe.
     force_keyframe: bool,
+    /// AMF: a bitrate waiting for the encoder to be opened again (it reads
+    /// the bitrate only when opened), and when it last was for one.
+    amf_bitrate_pending: Option<u32>,
+    amf_reopened_at: Option<std::time::Instant>,
     /// Monotonically increasing frame counter.
     frame_count: u64,
     /// The active encoder configuration.
@@ -407,6 +411,8 @@ impl FfmpegEncoder {
             #[cfg(target_os = "linux")]
             dmabuf_readback: None,
             force_keyframe: false,
+            amf_bitrate_pending: None,
+            amf_reopened_at: None,
             frame_count: 0,
             config: None,
             info: None,
@@ -2621,6 +2627,7 @@ impl VideoEncoder for FfmpegEncoder {
         if !self.initialized {
             return Err(MediaError::EncoderNotInitialized);
         }
+        self.apply_amf_bitrate();
 
         #[cfg(target_os = "linux")]
         if let GpuBuffer::DmaBuf { .. } = buffer {
@@ -3788,11 +3795,15 @@ impl VideoEncoder for FfmpegEncoder {
 
         // FFmpeg's AMF encoders read the bitrate only when they are opened
         // (libavcodec/amfenc_h264.c:378-389, amfenc_hevc.c:388-399, FFmpeg
-        // 8.1), so a change here would do nothing except force the key frame
-        // below. Measured with Chrome's bitrate estimate driving this: ten
-        // key frames in two minutes, each a burst that cost packets and a
-        // visible hitch, at an unchanged output bitrate.
+        // 8.1): writing the codec context changed nothing (measured: ten key
+        // frames in two minutes at an unchanged output bitrate). So the
+        // encoder is opened again with the new bitrate, as for VAAPI below,
+        // at the start of the next frame (`apply_amf_bitrate`), and not for
+        // every small step of the client's estimate: each opening starts
+        // with a key frame.
         if self.info.as_ref().map(|i| i.hw_type) == Some(HwAccelType::Amf) {
+            let current = self.config.as_ref().map(|c| c.bitrate_kbps).unwrap_or(bitrate_kbps);
+            self.amf_bitrate_pending = (bitrate_kbps != current).then_some(bitrate_kbps);
             return Ok(());
         }
 
@@ -4004,7 +4015,43 @@ impl VideoEncoder for FfmpegEncoder {
     }
 }
 
+/// How long an AMF encoder runs between two openings for a new bitrate.
+const AMF_REOPEN_SPACING: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether an AMF encoder at `current` kbps is opened again for `wanted`:
+/// a change of a fifth or more (a step of the client's estimate is a few per
+/// cent), or any change to or from a rate under 4 Mbit/s (a congested path),
+/// and not sooner than `AMF_REOPEN_SPACING` after the last opening.
+fn amf_reopens_for(current: u32, wanted: u32, since_last: Option<std::time::Duration>) -> bool {
+    if current == wanted || since_last.is_some_and(|t| t < AMF_REOPEN_SPACING) {
+        return false;
+    }
+    let change = (wanted as f64 - current as f64).abs() / current.max(1) as f64;
+    change >= 0.2 || (current.min(wanted) < 4_000 && change >= 0.1)
+}
+
 impl FfmpegEncoder {
+    /// Opens an AMF encoder again with the bitrate `set_bitrate` left
+    /// waiting, when `amf_reopens_for` says so; otherwise it waits on.
+    fn apply_amf_bitrate(&mut self) {
+        let Some(wanted) = self.amf_bitrate_pending else {
+            return;
+        };
+        let current = self.config.as_ref().map(|c| c.bitrate_kbps).unwrap_or(wanted);
+        if current == wanted {
+            self.amf_bitrate_pending = None;
+            return;
+        }
+        if !amf_reopens_for(current, wanted, self.amf_reopened_at.map(|t| t.elapsed())) {
+            return;
+        }
+        self.amf_bitrate_pending = None;
+        self.amf_reopened_at = Some(std::time::Instant::now());
+        if let Err(e) = self.reopen(|config| config.bitrate_kbps = wanted) {
+            log::warn!("AMF encoder could not be opened again at {} kbps: {}", wanted, e);
+        }
+    }
+
     /// Closes the encoder and opens it again with a changed configuration,
     /// for settings an open encoder does not take. When the changed
     /// configuration cannot be opened the previous one is restored.
@@ -4317,5 +4364,37 @@ impl FfmpegEncoder {
 impl Drop for FfmpegEncoder {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod amf_reopen_tests {
+    use super::{amf_reopens_for, AMF_REOPEN_SPACING};
+    use std::time::Duration;
+
+    #[test]
+    fn small_steps_of_the_estimate_wait() {
+        assert!(!amf_reopens_for(20_000, 18_500, None));
+        assert!(!amf_reopens_for(5_000, 5_300, None));
+    }
+
+    #[test]
+    fn a_large_change_opens_it_again() {
+        assert!(amf_reopens_for(20_000, 3_000, None));
+        assert!(amf_reopens_for(20_000, 15_000, None));
+        assert!(amf_reopens_for(15_000, 30_000, None));
+        // Near a congested rate, a tenth already counts.
+        assert!(amf_reopens_for(3_000, 3_400, None));
+    }
+
+    #[test]
+    fn not_sooner_than_the_spacing() {
+        assert!(!amf_reopens_for(20_000, 3_000, Some(Duration::from_millis(500))));
+        assert!(amf_reopens_for(20_000, 3_000, Some(AMF_REOPEN_SPACING)));
+    }
+
+    #[test]
+    fn no_change_no_opening() {
+        assert!(!amf_reopens_for(8_000, 8_000, None));
     }
 }
