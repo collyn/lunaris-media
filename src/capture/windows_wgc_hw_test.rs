@@ -69,6 +69,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
 }
 
+/// Median, 95th percentile, largest and spread (ms) of frame gaps.
+fn gap_stats(gaps: &mut [f64]) -> String {
+    if gaps.is_empty() {
+        return "none".into();
+    }
+    gaps.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let n = gaps.len() as f64;
+    let mean = gaps.iter().sum::<f64>() / n;
+    let sd = (gaps.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / n).sqrt();
+    format!(
+        "median {:.1} p95 {:.1} max {:.1} sd {:.1} ms ({} gaps)",
+        gaps[gaps.len() / 2],
+        gaps[((n * 0.95) as usize).min(gaps.len() - 1)],
+        gaps[gaps.len() - 1],
+        sd,
+        gaps.len()
+    )
+}
+
 /// Opens the animated test window on its own thread; returns its HWND.
 fn open_test_window() -> isize {
     std::thread::spawn(|| unsafe {
@@ -267,7 +286,7 @@ fn wgc_window_as_system() {
         let exe = std::env::current_exe().unwrap();
         let out = out_dir().join("system-out.txt");
         let forwarded: String = std::env::vars()
-            .filter(|(k, _)| k.starts_with("LUNARIS_WGC_HELPER"))
+            .filter(|(k, _)| k.starts_with("LUNARIS_WGC_") && k != "LUNARIS_WGC_TOKEN_PID")
             .map(|(k, v)| format!("set {k}={v}&& "))
             .collect();
         let cmd = format!(
@@ -385,6 +404,9 @@ fn wgc_window_hw() {
             let t0 = Instant::now();
             let (mut frames, mut new_frames) = (0u32, 0u32);
             let mut encode_ms = Vec::new();
+            // Gaps between the frames the pipeline gets, and between new ones.
+            let (mut gaps, mut new_gaps) = (Vec::new(), Vec::new());
+            let (mut prev, mut prev_new) = (Instant::now(), None::<Instant>);
             let mut last = first;
             let mut resized = false;
             let run_for = Duration::from_secs(if own && phase == 0 { 3 } else { secs });
@@ -397,6 +419,15 @@ fn wgc_window_hw() {
                     Err(e) => break Err(e),
                 };
                 frames += 1;
+                let now = Instant::now();
+                gaps.push((now - prev).as_secs_f64() * 1000.0);
+                prev = now;
+                if frame.is_new_frame {
+                    if let Some(p) = prev_new {
+                        new_gaps.push((now - p).as_secs_f64() * 1000.0);
+                    }
+                    prev_new = Some(now);
+                }
                 if !frame.is_new_frame {
                     last = frame;
                     continue;
@@ -438,6 +469,8 @@ fn wgc_window_hw() {
                 median,
                 PAINTS.load(Ordering::Relaxed)
             );
+            println!("wgc: phase {phase}: frame gaps {}", gap_stats(&mut gaps));
+            println!("wgc: phase {phase}: new-frame gaps {}", gap_stats(&mut new_gaps));
             save_bmp(device, context, &last, &out_dir().join(format!("wgc-window-{phase}.bmp")));
             match outcome {
                 Ok(()) => break,

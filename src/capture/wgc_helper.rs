@@ -46,6 +46,19 @@ use crate::types::*;
 pub const PIPES_ENV: &str = "LUNARIS_WGC_HELPER_PIPES";
 /// Shared textures in the ring.
 const SLOTS: usize = 3;
+/// While waiting for the next frame time the agent takes the helper's
+/// frames this often, so its slots never all wait on the agent.
+const POLL: Duration = Duration::from_millis(2);
+
+/// The time the next frame goes out: frames leave at an even interval
+/// (like the screen capture's frame pacing), whenever the window drew.
+/// Late by more than an interval, the schedule starts again from now.
+fn next_tick(due: Option<Instant>, now: Instant, interval: Duration) -> Instant {
+    match due {
+        Some(due) if due + interval > now => due,
+        _ => now,
+    }
+}
 /// Keyed mutex keys: the helper writes a slot at 0, the agent reads at 1.
 const KEY_HELPER: u64 = 0;
 const KEY_AGENT: u64 = 1;
@@ -445,6 +458,18 @@ pub fn run_helper() -> i32 {
             }
             let c = capture.as_mut().unwrap();
 
+            // Minimised, a window draws nothing (its capture shrinks to its
+            // title's 160x28): the agent keeps the last picture meanwhile.
+            if let Some((hwnd, _)) = current {
+                let minimized = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::IsIconic(HWND(hwnd as isize as *mut _)).as_bool()
+                };
+                if minimized {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                }
+            }
+
             match c.next_frame().await {
                 Ok(frame) => {
                     if !frame.is_new_frame || frame.width == 0 {
@@ -820,6 +845,9 @@ pub struct WgcHelperCapture {
     /// A frame of the new size is in `texture` already (resume).
     resume_frame: bool,
     retired: Option<ID3D11Texture2D>,
+    /// When the next frame goes out (`next_tick`).
+    next_due: Option<Instant>,
+    timer: Option<crate::win_timer::HighPrecisionTimer>,
 }
 
 unsafe impl Send for WgcHelperCapture {}
@@ -847,6 +875,8 @@ impl WgcHelperCapture {
             resume: false,
             resume_frame: false,
             retired: None,
+            next_due: None,
+            timer: None,
         }
     }
 
@@ -1040,6 +1070,7 @@ impl ScreenCapture for WgcHelperCapture {
         self.hwnd = hwnd;
         self.display_id = display_id.to_string();
         self.fps = config.fps.max(1);
+        self.next_due = None;
         if self.device.is_none() {
             let (device, context) = DxgiCapture::create_d3d11_device()?;
             self.device = Some(device);
@@ -1086,14 +1117,26 @@ impl ScreenCapture for WgcHelperCapture {
             return Err(MediaError::CaptureReinit);
         }
         let interval = Duration::from_nanos(1_000_000_000 / self.fps as u64);
-        // The helper paces: wait up to one interval for its next frame.
-        let new = match self.recv(interval)? {
-            Some(m) => self.drain(m)?,
-            None => false,
-        };
-        if self.pending_reinit {
-            return Err(MediaError::CaptureReinit);
+        let due = next_tick(self.next_due, Instant::now(), interval);
+        // Until the frame time, take what the helper sends; the newest
+        // frame goes out on time, an unchanged window repeats its last.
+        let mut new = false;
+        loop {
+            if let Some(m) = self.recv(Duration::ZERO)? {
+                new |= self.drain(m)?;
+                if self.pending_reinit {
+                    return Err(MediaError::CaptureReinit);
+                }
+            }
+            let now = Instant::now();
+            if now >= due {
+                break;
+            }
+            self.timer
+                .get_or_insert_with(crate::win_timer::HighPrecisionTimer::new)
+                .sleep_for((due - now).min(POLL));
         }
+        self.next_due = Some(due + interval);
         Ok(self.frame(new))
     }
 
@@ -1139,6 +1182,19 @@ impl ScreenCapture for WgcHelperCapture {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn frames_leave_at_an_even_interval() {
+        let i = Duration::from_millis(16);
+        let t0 = Instant::now();
+        assert_eq!(next_tick(None, t0, i), t0);
+        // On time or a little late: the schedule holds.
+        assert_eq!(next_tick(Some(t0 + i), t0 + Duration::from_millis(3), i), t0 + i);
+        assert_eq!(next_tick(Some(t0 + i), t0 + i + Duration::from_millis(5), i), t0 + i);
+        // More than an interval behind: start again from now.
+        let late = t0 + i * 3;
+        assert_eq!(next_tick(Some(t0 + i), late, i), late);
+    }
+
     use super::*;
 
     #[test]
