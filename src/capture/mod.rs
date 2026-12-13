@@ -33,6 +33,8 @@ pub mod linux_nvfbc;
 #[cfg(target_os = "linux")]
 pub mod linux_wayland;
 #[cfg(target_os = "linux")]
+pub mod linux_kwin;
+#[cfg(target_os = "linux")]
 pub mod linux_x11;
 #[cfg(target_os = "macos")]
 pub mod macos;
@@ -450,6 +452,19 @@ fn with_login_screen(capture: Box<dyn ScreenCapture>) -> Box<dyn ScreenCapture> 
     } else {
         capture
     }
+}
+
+/// The capture backend for `display_id`: on Linux, an application window
+/// (`window:<handle>`) is KDE Plasma's (KWin's stream of that window);
+/// anything else is [`create_screen_capture`]'s.
+pub fn create_capture_for(display_id: &str) -> Result<Box<dyn ScreenCapture>, MediaError> {
+    #[cfg(target_os = "linux")]
+    if linux_kwin::parse_window_id(display_id).is_some() {
+        log::info!("Using KWin's stream of {display_id}");
+        return Ok(Box::new(linux_kwin::KwinWindowCapture::new()?));
+    }
+    let _ = display_id;
+    create_screen_capture()
 }
 
 /// Create a [`ScreenCapture`] backend appropriate for the current platform.

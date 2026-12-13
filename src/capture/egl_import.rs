@@ -246,7 +246,48 @@ pub struct DmabufPlanes {
 /// DMA-BUFs as GL textures for readback. Thread-safe to create, but the GL
 /// context must only be used from one thread at a time (it is made current on
 /// the thread that calls [`import_dmabuf`]).
+/// The GBM device an EGL display was made on, with its render node: freed
+/// after the display is terminated. Kept open before, one fd and device for
+/// each importer made (each pipeline start or size change), until the agent
+/// ran out of fds (2026-12-13: 371 render node fds after an hour of retries).
+struct GbmDevice {
+    _lib: libloading::Library,
+    device: *mut std::ffi::c_void,
+    fd: libc::c_int,
+    destroy: Option<unsafe extern "C" fn(*mut std::ffi::c_void)>,
+}
+
+impl Drop for GbmDevice {
+    fn drop(&mut self) {
+        unsafe {
+            if let Some(destroy) = self.destroy {
+                destroy(self.device);
+            }
+            libc::close(self.fd);
+        }
+    }
+}
+
+/// An EGL display, terminated when dropped (also when making the importer
+/// fails part way), then its GBM device freed.
+struct EglDisplayOwner {
+    display: EGLDisplay,
+    terminate: EglTerminateFn,
+    _gbm: Option<GbmDevice>,
+}
+
+impl Drop for EglDisplayOwner {
+    fn drop(&mut self) {
+        unsafe {
+            (self.terminate)(self.display);
+        }
+    }
+}
+
 pub struct EglImporter {
+    /// Terminates `display` once the context is gone (dropped after `drop`,
+    /// first of the fields: the libraries below must still be loaded).
+    _display_owner: EglDisplayOwner,
     // Keep the libraries loaded for as long as the function pointers live.
     _egllib: libloading::Library,
     _gleslib: libloading::Library,
@@ -276,7 +317,6 @@ pub struct EglImporter {
     eglGetProcAddress: EglGetProcAddressFn,
     eglMakeCurrent: EglMakeCurrentFn,
     eglDestroyContext: EglDestroyContextFn,
-    eglTerminate: EglTerminateFn,
     eglCreateImage: EglCreateImageFn,
     eglCreateImageKHR: Option<EglCreateImageKHRFn>,
     eglDestroyImage: EglDestroyImageFn,
@@ -396,13 +436,14 @@ impl EglImporter {
         // Strategy: try EGL_EXT_platform_device with the first available EGL device,
         // fall back to eglGetDisplay(EGL_DEFAULT_DISPLAY) which usually works with
         // NVIDIA's EGL implementation even without a display server connection.
-        let display = Self::create_display(
+        let (display, gbm) = Self::create_display(
             &egllib,
             &eglGetDisplay,
             &eglGetError,
             &eglQueryString,
             &eglGetProcAddress,
         )?;
+        let display_owner = EglDisplayOwner { display, terminate: eglTerminate, _gbm: gbm };
 
         // --- Initialize EGL ---
         let mut major: EGLint = 0;
@@ -739,7 +780,7 @@ impl EglImporter {
             eglGetProcAddress,
             eglMakeCurrent,
             eglDestroyContext,
-            eglTerminate,
+            _display_owner: display_owner,
             eglCreateImage,
             eglCreateImageKHR,
             eglDestroyImage,
@@ -825,7 +866,7 @@ impl EglImporter {
         eglGetError: &EglGetErrorFn,
         _eglQueryString: &EglQueryStringFn,
         eglGetProcAddress: &EglGetProcAddressFn,
-    ) -> Result<EGLDisplay, MediaError> {
+    ) -> Result<(EGLDisplay, Option<GbmDevice>), MediaError> {
         // Method 0: EGL GBM platform — ties EGL context to the DRM render node
         // so that DMA-BUF import works correctly with the same GPU that
         // produced the buffers (compositor and EGL on the same device).
@@ -845,6 +886,11 @@ impl EglImporter {
                     unsafe { gbmlib.get::<GbmCreateDeviceFn>(b"gbm_create_device") }
                 {
                     let gbm_create_device = *gbm_create_device;
+                    let gbm_device_destroy = unsafe {
+                        gbmlib.get::<unsafe extern "C" fn(*mut std::ffi::c_void)>(b"gbm_device_destroy")
+                    }
+                    .ok()
+                    .map(|f| *f);
                     // The display GPU first (the compositor's buffers live
                     // there), then the remaining render nodes.
                     let mut render_nodes: Vec<String> = Vec::new();
@@ -878,16 +924,18 @@ impl EglImporter {
                         let display = unsafe {
                             eglGetPlatformDisplayEXT(EGL_PLATFORM_GBM_KHR, gbm_dev, attrs.as_ptr())
                         };
+                        let gbm = GbmDevice {
+                            _lib: unsafe { libloading::Library::new("libgbm.so.1") }
+                                .map_err(|e| MediaError::CaptureError(format!("libgbm: {e}")))?,
+                            device: gbm_dev,
+                            fd: drm_fd,
+                            destroy: gbm_device_destroy,
+                        };
                         if !display.is_null() {
                             log::info!("EGL display created via GBM platform ({}) — DMA-BUF import should work", render_node);
-                            return Ok(display);
+                            return Ok((display, Some(gbm)));
                         }
-                        // GBM display failed — clean up and try next node
-                        // Note: we don't have gbm_device_destroy loaded but that's ok
-                        // since we're about to try the next approach
-                        unsafe {
-                            libc::close(drm_fd);
-                        }
+                        // GBM display failed: freed (drop), the next node.
                     }
                 }
                 log::info!("GBM platform: could not create display on any render node");
@@ -921,7 +969,7 @@ impl EglImporter {
                 };
                 if !display.is_null() {
                     log::info!("EGL display created via EGL_EXT_platform_device (device 0)");
-                    return Ok(display);
+                    return Ok((display, None));
                 }
                 log::warn!("eglGetPlatformDisplayEXT returned null for device 0, falling back");
             } else {
@@ -937,7 +985,7 @@ impl EglImporter {
         let display = unsafe { eglGetDisplay(EGL_DEFAULT_DISPLAY) };
         if !display.is_null() {
             log::info!("EGL display created via eglGetDisplay(EGL_DEFAULT_DISPLAY)");
-            return Ok(display);
+            return Ok((display, None));
         }
 
         let err = unsafe { eglGetError() };
@@ -1958,8 +2006,8 @@ impl Drop for EglImporter {
         unsafe {
             (self.eglMakeCurrent)(self.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
             (self.eglDestroyContext)(self.display, self.context);
-            (self.eglTerminate)(self.display);
         }
+        // The display is terminated by `_display_owner`, dropped next.
         // Libraries are dropped automatically
     }
 }
@@ -1974,6 +2022,28 @@ unsafe impl Send for EglImporter {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Importers made and dropped leave no render node fds behind (one per
+    /// importer stayed open before).
+    #[test]
+    fn dropped_importers_close_their_render_node() {
+        let render_fds = || {
+            std::fs::read_dir("/proc/self/fd")
+                .map(|d| {
+                    d.flatten()
+                        .filter(|e| std::fs::read_link(e.path()).is_ok_and(|t| t.to_string_lossy().contains("/dev/dri/")))
+                        .count()
+                })
+                .unwrap_or(0)
+        };
+        let Ok(first) = EglImporter::new() else { return }; // no GPU here
+        drop(first);
+        let before = render_fds();
+        for _ in 0..10 {
+            drop(EglImporter::new().unwrap());
+        }
+        assert!(render_fds() <= before + 1, "{} render node fds, {} before", render_fds(), before);
+    }
 
     /// The importer is made on one thread and used on others, as an encoder
     /// on a tokio task is. Every call must get past `eglMakeCurrent` (the fd

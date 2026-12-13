@@ -197,7 +197,7 @@ impl MediaPipeline {
         );
 
         // 1. Create components
-        let mut capture = capture::create_screen_capture()?;
+        let mut capture = capture::create_capture_for(display_id)?;
         let mut encoder = encode::create_encoder()?;
         let mut audio_capture = audio::create_audio_capture()?;
         let mut cursor_capture = cursor::create_cursor_capture()?;

@@ -25,6 +25,9 @@ drm-fourcc = "2.2"
 x11 = { version = "2.21", features = ["xlib", "xtest", "xfixes", "dpms"] }
 evdev = "0.13"
 libloading = "0.9"
+# capture/linux_kwin.rs: KDE Plasma's windows and one window's stream.
+wayland-client = "0.31"
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # FFmpeg raw FFI for hardware contexts

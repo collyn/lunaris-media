@@ -345,6 +345,77 @@ static CAPTURE_MAPPINGS: std::sync::Mutex<Vec<(String, (ScreenRegion, ScreenRegi
 static LAST_ABSOLUTE: std::sync::Mutex<Option<(f64, f64, std::time::Instant)>> =
     std::sync::Mutex::new(None);
 
+/// Where the last absolute move put the pointer on the desktop, in pixels
+/// (an application window's frame under it: the agent's apps.rs); cleared by
+/// a relative move.
+#[cfg(target_os = "linux")]
+static DESKTOP_POINTER: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
+
+/// The Ctrl, Alt and Shift keys held on the virtual keyboard (left/right
+/// each), for `secure_attention`.
+#[cfg(target_os = "linux")]
+static HELD_MODIFIERS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Whether key `code` (evdev) pressed now would make Ctrl+Alt+Shift+Esc,
+/// which is not sent: systemd-logind (v257+) takes it from every keyboard,
+/// the virtual one included, as the secure attention key, and SDDM then
+/// shows a new login screen on another VT in front of the desktop and its
+/// lock screen: the agent's session turns inactive and loses the GPU (no
+/// picture, no input; 2026-12-13, a viewer of a locked KDE desktop). A
+/// modifier left down on the host by a viewer's own shortcut makes a plain
+/// Esc that combination. Notes the modifiers on the way.
+#[cfg(target_os = "linux")]
+fn secure_attention(code: u16, is_press: bool) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let bit = match code {
+        29 => 1,   // KEY_LEFTCTRL
+        97 => 2,   // KEY_RIGHTCTRL
+        56 => 4,   // KEY_LEFTALT
+        100 => 8,  // KEY_RIGHTALT
+        42 => 16,  // KEY_LEFTSHIFT
+        54 => 32,  // KEY_RIGHTSHIFT
+        _ => 0,
+    };
+    if bit != 0 {
+        if is_press {
+            HELD_MODIFIERS.fetch_or(bit, Relaxed);
+        } else {
+            HELD_MODIFIERS.fetch_and(!bit, Relaxed);
+        }
+        return false;
+    }
+    let held = HELD_MODIFIERS.load(Relaxed);
+    let ctrl_alt = held & 3 != 0 && held & 12 != 0;
+    if is_press && ctrl_alt && code == 1 && held & 48 != 0 {
+        log::warn!("Ctrl+Alt+Shift+Esc not sent: logind's secure attention key opens a new login screen in front of the desktop");
+        return true;
+    }
+    // Ctrl+Alt+F1..F12: the compositor switches to another VT (the login
+    // screen's): the desktop turns inactive the same way.
+    if is_press && ctrl_alt && matches!(code, 59..=68 | 87 | 88) {
+        log::warn!("Ctrl+Alt+F{} not sent: it switches the host to another console", if code >= 87 { code - 76 } else { code - 58 });
+        return true;
+    }
+    false
+}
+
+/// Whether the left button is held by the viewer now.
+#[cfg(target_os = "linux")]
+static LEFT_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The pointer's place on the desktop, in pixels, after the last absolute
+/// move of a streamed region whose place is known (`set_capture_region_for`).
+#[cfg(target_os = "linux")]
+pub fn desktop_pointer() -> Option<(i32, i32)> {
+    DESKTOP_POINTER.lock().ok().and_then(|p| *p)
+}
+
+/// Whether the viewer holds the left button down now.
+#[cfg(target_os = "linux")]
+pub fn left_button_held() -> bool {
+    LEFT_HELD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn last_absolute_pointer() -> Option<(f64, f64, std::time::Instant)> {
     LAST_ABSOLUTE.lock().ok().and_then(|p| *p)
@@ -574,6 +645,14 @@ fn map_to_abs_axes(display: Option<&str>, x: i32, y: i32, ref_w: i32, ref_h: i32
         ),
         _ => (fx, fy),
     };
+    if let Ok(mut p) = DESKTOP_POINTER.lock() {
+        *p = mapping.filter(|(_, d)| d.width > 0 && d.height > 0).map(|(_, d)| {
+            (
+                d.x + (nx.clamp(0.0, 1.0) * d.width as f64) as i32,
+                d.y + (ny.clamp(0.0, 1.0) * d.height as f64) as i32,
+            )
+        });
+    }
     (
         (nx.clamp(0.0, 1.0) * ABS_MAX_WIDTH as f64).round() as i32,
         (ny.clamp(0.0, 1.0) * ABS_MAX_HEIGHT as f64).round() as i32,
@@ -1205,6 +1284,9 @@ impl InputInjector {
                 u.last_absolute
                     .store(false, std::sync::atomic::Ordering::Relaxed);
                 note_absolute_pointer(None);
+                if let Ok(mut p) = DESKTOP_POINTER.lock() {
+                    *p = None;
+                }
                 let events = [
                     InputEvent::new(evdev::EventType::RELATIVE.0, RelativeAxisCode::REL_X.0, dx),
                     InputEvent::new(evdev::EventType::RELATIVE.0, RelativeAxisCode::REL_Y.0, dy),
@@ -1434,6 +1516,10 @@ impl InputInjector {
         #[cfg(target_os = "macos")]
         return self.mac.button(button, is_press);
         #[cfg(target_os = "linux")]
+        if button == 1 {
+            LEFT_HELD.store(is_press, std::sync::atomic::Ordering::Relaxed);
+        }
+        #[cfg(target_os = "linux")]
         match self.active_backend() {
             Backend::Uinput(u) => {
                 match button {
@@ -1557,6 +1643,9 @@ impl InputInjector {
         match self.active_backend() {
             Backend::Uinput(u) => {
                 if let Some(linux_key) = vk_to_linux_keycode(vk_code) {
+                    if secure_attention(linux_key.0, is_press) {
+                        return;
+                    }
                     let events = [
                         InputEvent::new(
                             evdev::EventType::KEY.0,
@@ -1626,6 +1715,9 @@ impl InputInjector {
                 // The virtual keyboard has the keys 1..=255.
                 if !(1..=255).contains(&code) {
                     return false;
+                }
+                if secure_attention(code as u16, is_press) {
+                    return true;
                 }
                 let events = [
                     InputEvent::new(
@@ -2596,5 +2688,30 @@ mod pointer_placing_tests {
         assert!(!missed((961, 539), (960, 540)));
         assert!(missed((960, 540), (1400, 800)));
         assert!(missed((962, 540), (960, 540)));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod secure_attention_tests {
+    #[test]
+    fn ctrl_alt_shift_esc_is_held_back() {
+        use super::secure_attention as sak;
+        assert!(!sak(1, true), "Esc alone");
+        assert!(!sak(1, false));
+        assert!(!sak(29, true));
+        assert!(!sak(56, true));
+        assert!(!sak(1, true), "Ctrl+Alt+Esc (KDE's kill window) goes");
+        assert!(!sak(1, false));
+        assert!(!sak(54, true));
+        assert!(sak(1, true), "Ctrl+Alt+Shift+Esc");
+        assert!(!sak(1, false), "its release goes");
+        assert!(!sak(111, true), "Ctrl+Alt+Shift+Delete goes");
+        assert!(!sak(111, false));
+        assert!(sak(59, true), "Ctrl+Alt+F1");
+        assert!(sak(88, true), "Ctrl+Alt+F12");
+        for m in [29, 56, 54] {
+            assert!(!sak(m, false));
+        }
+        assert!(!sak(1, true), "modifiers released");
     }
 }

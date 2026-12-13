@@ -118,6 +118,47 @@ impl PipeWireCapture {
     }
 }
 
+impl PipeWireCapture {
+    /// Receives the pictures of PipeWire node `node_id` (of the session's
+    /// PipeWire daemon) on a thread of their own; `on_stop` runs on that
+    /// thread once they stop (the portal session or the compositor's stream
+    /// that made the node is closed there).
+    pub(crate) fn start_node(
+        &mut self,
+        node_id: u32,
+        config: &StreamConfig,
+        on_stop: Box<dyn FnOnce() + Send>,
+    ) -> Result<(), MediaError> {
+        let (frame_tx, frame_rx) = mpsc::channel(FRAME_CHANNEL_CAPACITY);
+        let (pw_sender, pw_receiver) = pipewire::channel::channel::<()>();
+
+        let config = config.clone();
+        self.fps = config.fps.max(1);
+        let passthrough = self.passthrough.clone();
+
+        let pw_thread = std::thread::Builder::new()
+            .name("lunaris-pw".into())
+            .spawn(move || {
+                if let Err(e) =
+                    run_pipewire_loop(node_id, frame_tx, pw_receiver, config, passthrough)
+                {
+                    log::error!("PipeWire loop error: {:?}", e);
+                }
+                on_stop();
+            })
+            .map_err(|e| {
+                MediaError::CaptureError(format!("Failed to spawn PipeWire thread: {}", e))
+            })?;
+
+        self.pw_thread = Some(pw_thread);
+        self.shutdown_tx = Some(pw_sender);
+        self.frame_rx = Some(frame_rx);
+        self.capturing = true;
+        self.next_due = None;
+        Ok(())
+    }
+}
+
 #[async_trait::async_trait]
 impl ScreenCapture for PipeWireCapture {
     async fn list_displays(&self) -> Result<Vec<DisplayInfo>, MediaError> {
@@ -180,24 +221,13 @@ impl ScreenCapture for PipeWireCapture {
             );
         }
 
-        let (frame_tx, frame_rx) = mpsc::channel(FRAME_CHANNEL_CAPACITY);
-        let (pw_sender, pw_receiver) = pipewire::channel::channel::<()>();
-
-        let config = config.clone();
-        self.fps = config.fps.max(1);
-        let passthrough = self.passthrough.clone();
-
-        let pw_thread = std::thread::Builder::new()
-            .name("lunaris-pw".into())
-            .spawn(move || {
-                if let Err(e) =
-                    run_pipewire_loop(node_id, frame_tx, pw_receiver, config, passthrough)
-                {
-                    log::error!("PipeWire loop error: {:?}", e);
-                }
-                // Close the portal session after PipeWire stops (removes the
-                // compositor's screencast indicator). Runs on the portal
-                // runtime; this thread has no runtime of its own.
+        // The portal session is closed after PipeWire stops (removes the
+        // compositor's screencast indicator). Runs on the portal runtime;
+        // the PipeWire thread has no runtime of its own.
+        self.start_node(
+            node_id,
+            config,
+            Box::new(move || {
                 let closed = portal_runtime().block_on(async move {
                     tokio::time::timeout(PORTAL_CALL_TIMEOUT, session.close()).await
                 });
@@ -206,17 +236,8 @@ impl ScreenCapture for PipeWireCapture {
                     Ok(Err(e)) => log::warn!("Failed to close screencast portal session: {}", e),
                     Err(_) => log::warn!("Timed out closing screencast portal session"),
                 }
-            })
-            .map_err(|e| {
-                MediaError::CaptureError(format!("Failed to spawn PipeWire thread: {}", e))
-            })?;
-
-        self.pw_thread = Some(pw_thread);
-        self.shutdown_tx = Some(pw_sender);
-        self.frame_rx = Some(frame_rx);
-        self.capturing = true;
-        self.next_due = None;
-
+            }),
+        )?;
         log::info!("PipeWire screen capture started successfully");
         Ok(())
     }
