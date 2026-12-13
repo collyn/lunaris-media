@@ -341,7 +341,9 @@ fn wgc_window_hw() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(5);
+    let by_hwnd = std::env::var("LUNARIS_WGC_HWND").ok().and_then(|h| h.parse::<isize>().ok());
     let (hwnd, title, own) = match std::env::var("LUNARIS_WGC_TITLE") {
+        _ if by_hwnd.is_some() => (by_hwnd.unwrap(), "LUNARIS_WGC_HWND".to_string(), false),
         Ok(part) if !part.is_empty() => {
             let (hwnd, title) = find_window(&part).expect("no visible window with that title");
             (hwnd, title, false)

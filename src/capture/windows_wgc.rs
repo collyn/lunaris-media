@@ -26,6 +26,8 @@ use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
 use windows::Win32::Foundation::{HWND, RECT};
+
+use super::windows_printwindow::{region_hash, region_is_black, PrintWindowGrabber};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -36,7 +38,7 @@ use windows::Win32::System::WinRT::Direct3D11::{
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowTextW, IsIconic, IsWindow, IsWindowVisible,
+    GetWindowRect, GetWindowTextW, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
 };
 
 use crate::capture::gpu_buffer::GpuBuffer;
@@ -104,8 +106,30 @@ pub fn window_client_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
 /// (the viewer's window has no frame of its own: applications that draw
 /// their own title bar show it once). The window's visible frame, without
 /// its shadow.
+/// A maximised window reaches past its monitor's work area by its
+/// (invisible) resize borders: only the part on the work area is shown.
 pub fn window_content_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
-    window_frame_rect(hwnd)
+    let frame = window_frame_rect(hwnd)?;
+    if !unsafe { IsZoomed(HWND(hwnd as *mut _)) }.as_bool() {
+        return Some(frame);
+    }
+    let Some(work) = monitor_work_area(hwnd) else { return Some(frame) };
+    let clipped = (frame.0.max(work.0), frame.1.max(work.1), frame.2.min(work.2), frame.3.min(work.3));
+    Some(if clipped.2 > clipped.0 && clipped.3 > clipped.1 { clipped } else { frame })
+}
+
+/// The work area (without the taskbar) of the monitor the window is on.
+fn monitor_work_area(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    unsafe {
+        let monitor = MonitorFromWindow(HWND(hwnd as *mut _), MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return None;
+        }
+        let r = info.rcWork;
+        Some((r.left, r.top, r.right, r.bottom))
+    }
 }
 
 /// The content (`window_content_rect`) within a captured frame of `cw` x
@@ -114,8 +138,20 @@ fn client_crop(hwnd: isize, cw: u32, ch: u32) -> (u32, u32, u32, u32) {
     let (Some(frame), Some(client)) = (window_frame_rect(hwnd), window_content_rect(hwnd)) else {
         return (0, 0, cw, ch);
     };
-    let x = (client.0 - frame.0).clamp(0, cw as i32 - 2) as u32;
-    let y = (client.1 - frame.1).clamp(0, ch as i32 - 2) as u32;
+    // The capture's picture is the visible frame; for a maximised window
+    // it can be the whole window rectangle, borders past the screen
+    // included: then its origin is that rectangle's.
+    let mut origin = (frame.0, frame.1);
+    let mut whole = RECT::default();
+    if unsafe { GetWindowRect(HWND(hwnd as *mut _), &mut whole) }.is_ok() {
+        let (ww, wh) = ((whole.right - whole.left) as u32, (whole.bottom - whole.top) as u32);
+        let (fw, fh) = ((frame.2 - frame.0) as u32, (frame.3 - frame.1) as u32);
+        if (cw, ch) == (ww, wh) && (cw, ch) != (fw, fh) {
+            origin = (whole.left, whole.top);
+        }
+    }
+    let x = (client.0 - origin.0).clamp(0, cw as i32 - 2) as u32;
+    let y = (client.1 - origin.1).clamp(0, ch as i32 - 2) as u32;
     let w = ((client.2 - client.0).max(2) as u32).min(cw - x);
     let h = ((client.3 - client.1).max(2) as u32).min(ch - y);
     (x, y, w, h)
@@ -209,7 +245,84 @@ pub struct WgcWindowCapture {
     /// A resize goes on at the new size instead of re-initialising (the
     /// helper: its viewer gets new textures).
     follow_size: bool,
+    /// PrintWindow pictures (windows_printwindow.rs): the first picture when
+    /// the capture gives none, and every picture once `print_mode`.
+    print: Option<PrintWindowGrabber>,
+    /// Windows.Graphics.Capture failed this window (black pictures while
+    /// PrintWindow's are not): PrintWindow takes its pictures.
+    print_mode: bool,
+    print_last: Option<Instant>,
+    /// Hash of the last PrintWindow picture sent.
+    print_hash: Option<u64>,
+    /// First pictures taken with PrintWindow while the capture gave none
+    /// (at 150, 450 and 900 ms), and black checks made (at 0, 1, 2 s).
+    first_shots: u8,
+    black_checks: u8,
+    staging: Option<ID3D11Texture2D>,
+    /// When the capture last gave a new picture, and when its session was
+    /// last opened again for one (`check_capture`), and after how long next.
+    wgc_last_new: Option<Instant>,
+    reopened_at: Option<Instant>,
+    reopen_after: Duration,
+    reopens: u32,
 }
+
+/// A device for the capture and the encoder, made ahead (`prewarm`).
+struct WarmDevice(ID3D11Device, ID3D11DeviceContext);
+// Only moved from the thread that made it to the one that takes it, which
+// is the same thread in the helper; D3D11 devices are free-threaded.
+unsafe impl Send for WarmDevice {}
+static WARM: Mutex<Option<WarmDevice>> = Mutex::new(None);
+
+fn new_device() -> Result<(ID3D11Device, ID3D11DeviceContext), MediaError> {
+    let (device, context) = DxgiCapture::create_d3d11_device()?;
+    // The capture's worker threads and the encoder use the device.
+    if let Ok(mt) = device.cast::<ID3D11Multithread>() {
+        unsafe {
+            let _ = mt.SetMultithreadProtected(true);
+        }
+    }
+    Ok((device, context))
+}
+
+/// Made ahead of the first window capture (the window capture helper while
+/// it waits to be needed): the WinRT runtime and capture classes loaded and
+/// a D3D11 device made, a few hundred ms of a window's start otherwise.
+pub fn prewarm() {
+    let began = Instant::now();
+    unsafe {
+        let _ = RoInitialize(RO_INIT_MULTITHREADED);
+    }
+    let _ = GraphicsCaptureSession::IsSupported();
+    match new_device() {
+        Ok((d, c)) => {
+            *WARM.lock().unwrap() = Some(WarmDevice(d, c));
+            log::info!("Window capture made ready in {} ms", began.elapsed().as_millis());
+        }
+        Err(e) => log::warn!("Window capture: no device made ahead: {e}"),
+    }
+}
+
+/// A PrintWindow picture: the window's visible frame within it (x, y, w,
+/// h), and whether it is black and its hash.
+struct PrintShot {
+    crop: (u32, u32, u32, u32),
+    hash: u64,
+    black: bool,
+}
+
+/// At most this often once PrintWindow takes every picture (it costs the
+/// application's UI thread a message and the CPU a copy).
+const PRINT_INTERVAL: Duration = Duration::from_millis(33);
+const FIRST_SHOTS_MS: [u64; 3] = [150, 450, 900];
+/// Nothing new from the capture for this long: its session is opened again,
+/// which gives the window's picture as it is now. A session can stop giving
+/// pictures while the window changes (the NVIDIA app, a Chromium window,
+/// after it shows another page); a window that keeps still costs one
+/// picture each time, less and less often (up to REOPEN_AFTER_MAX).
+const REOPEN_AFTER: Duration = Duration::from_secs(1);
+const REOPEN_AFTER_MAX: Duration = Duration::from_secs(8);
+const BLACK_CHECKS_MS: [u64; 3] = [0, 1000, 2000];
 
 // The COM pointers are only used from the task that owns the capture; the
 // pool is free-threaded and its callbacks only touch `Signals`.
@@ -239,6 +352,17 @@ impl WgcWindowCapture {
             popups: Vec::new(),
             popup_scan_at: None,
             follow_size: false,
+            print: None,
+            print_mode: false,
+            print_last: None,
+            print_hash: None,
+            first_shots: 0,
+            black_checks: 0,
+            staging: None,
+            wgc_last_new: None,
+            reopened_at: None,
+            reopen_after: REOPEN_AFTER,
+            reopens: 0,
         })
     }
 
@@ -696,23 +820,9 @@ impl WgcWindowCapture {
             }
         }
 
-        if self.follow_size {
-            self.started_size = Some((w, h));
-        }
-        if let Some(started) = self.started_size {
-            if started != (w, h) {
-                let _ = frame.Close();
-                log::info!(
-                    "Window capture: window resized {}x{} -> {}x{}: re-initialising",
-                    started.0,
-                    started.1,
-                    w,
-                    h
-                );
-                return Err(MediaError::CaptureReinit);
-            }
-        } else {
-            self.started_size = Some((w, h));
+        if let Err(e) = self.accept_size(w, h) {
+            let _ = frame.Close();
+            return Err(e);
         }
 
         self.ensure_texture(w, h)?;
@@ -737,6 +847,207 @@ impl WgcWindowCapture {
         }
         let _ = frame.Close();
         Ok(true)
+    }
+
+    /// A picture of `w` x `h`: the stream's size, or a resize (followed, or
+    /// `CaptureReinit`).
+    fn accept_size(&mut self, w: u32, h: u32) -> Result<(), MediaError> {
+        if self.follow_size {
+            self.started_size = Some((w, h));
+        }
+        match self.started_size {
+            Some(started) if started != (w, h) => {
+                log::info!(
+                    "Window capture: window resized {}x{} -> {}x{}: re-initialising",
+                    started.0,
+                    started.1,
+                    w,
+                    h
+                );
+                Err(MediaError::CaptureReinit)
+            }
+            Some(_) => Ok(()),
+            None => {
+                self.started_size = Some((w, h));
+                Ok(())
+            }
+        }
+    }
+
+    /// The window drawn by PrintWindow, cropped as the capture's pictures
+    /// are (its visible frame). None: it could not be drawn now.
+    fn print_shot(&mut self) -> Option<PrintShot> {
+        let frame = window_content_rect(self.hwnd)?;
+        let grab = self.print.get_or_insert_with(PrintWindowGrabber::new).grab(self.hwnd)?;
+        let (ww, wh) = (grab.window.2 - grab.window.0, grab.window.3 - grab.window.1);
+        let x = (frame.0 - grab.window.0).clamp(0, ww - 2) as u32;
+        let y = (frame.1 - grab.window.1).clamp(0, wh - 2) as u32;
+        let w = (((frame.2 - frame.0).max(2) as u32).min(ww as u32 - x) & !1).max(2);
+        let h = (((frame.3 - frame.1).max(2) as u32).min(wh as u32 - y) & !1).max(2);
+        Some(PrintShot {
+            crop: (x, y, w, h),
+            hash: region_hash(grab.bits, grab.stride, x, y, w, h),
+            black: region_is_black(grab.bits, grab.stride, x, y, w, h),
+        })
+    }
+
+    /// The last PrintWindow picture into `base_texture`.
+    fn upload_print(&mut self, crop: (u32, u32, u32, u32)) -> Result<(), MediaError> {
+        let (x, y, w, h) = crop;
+        self.accept_size(w, h)?;
+        self.ensure_texture(w, h)?;
+        let (Some(context), Some(base), Some((bits, stride))) =
+            (self.context.as_ref(), self.base_texture.as_ref(), self.print.as_ref().and_then(|p| p.bits()))
+        else {
+            return Err(MediaError::CaptureNotStarted);
+        };
+        let at = y as usize * stride + x as usize * 4;
+        if bits.len() < at + (h as usize - 1) * stride + w as usize * 4 {
+            return Err(MediaError::CaptureError("PrintWindow picture smaller than its window".into()));
+        }
+        let dst = D3D11_BOX { left: 0, top: 0, front: 0, right: w, bottom: h, back: 1 };
+        unsafe {
+            context.UpdateSubresource(base, 0, Some(&dst), bits[at..].as_ptr() as *const _, stride as u32, 0);
+        }
+        Ok(())
+    }
+
+    /// Whether the capture's last picture (`base_texture`) is black.
+    fn base_is_black(&mut self) -> bool {
+        let (Some(device), Some(context), Some(base)) = (self.device.clone(), self.context.clone(), self.base_texture.clone())
+        else {
+            return false;
+        };
+        let (w, h) = (self.width, self.height);
+        if w < 2 || h < 2 {
+            return false;
+        }
+        let fits = self.staging.as_ref().is_some_and(|s| {
+            let mut d = D3D11_TEXTURE2D_DESC::default();
+            unsafe { s.GetDesc(&mut d) };
+            (d.Width, d.Height) == (w, h)
+        });
+        if !fits {
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: w,
+                Height: h,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_STAGING,
+                BindFlags: 0,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                MiscFlags: 0,
+            };
+            let mut t = None;
+            if unsafe { device.CreateTexture2D(&desc, None, Some(&mut t)) }.is_err() {
+                return false;
+            }
+            self.staging = t;
+        }
+        let Some(staging) = self.staging.clone() else { return false };
+        unsafe {
+            context.CopyResource(&staging, &base);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            if context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).is_err() || mapped.pData.is_null() {
+                return false;
+            }
+            let pitch = mapped.RowPitch as usize;
+            let bits = std::slice::from_raw_parts(mapped.pData as *const u8, pitch * h as usize);
+            let black = region_is_black(bits, pitch, 0, 0, w, h);
+            context.Unmap(&staging, 0);
+            black
+        }
+    }
+
+    /// From now on PrintWindow takes the window's pictures.
+    fn switch_to_print(&mut self, shot: &PrintShot, why: &str) -> Result<(), MediaError> {
+        log::info!(
+            "Window {} \"{}\": {why}: its pictures are taken with PrintWindow from now on",
+            self.hwnd,
+            window_title(self.hwnd)
+        );
+        self.print_mode = true;
+        self.print_hash = Some(shot.hash);
+        self.print_last = Some(Instant::now());
+        self.upload_print(shot.crop)
+    }
+
+    /// PrintWindow after the capture: the first picture while it has none
+    /// (P2), and the switch when it fails the window (P1). `Ok(true)`: a new
+    /// picture is in `base_texture`.
+    fn check_capture(&mut self, wgc_new: bool) -> Result<bool, MediaError> {
+        let now = Instant::now();
+        let since_start = self.start_time.map_or(Duration::ZERO, |t| now - t);
+        if self.print_mode {
+            if self.print_last.is_some_and(|t| now - t < PRINT_INTERVAL) {
+                return Ok(false);
+            }
+            self.print_last = Some(now);
+            let Some(shot) = self.print_shot() else { return Ok(false) };
+            if self.print_hash == Some(shot.hash) {
+                return Ok(false);
+            }
+            self.print_hash = Some(shot.hash);
+            self.upload_print(shot.crop)?;
+            return Ok(true);
+        }
+        if !self.have_frame && !wgc_new {
+            // Nothing from the capture yet: a picture to start with.
+            let n = self.first_shots as usize;
+            if n < FIRST_SHOTS_MS.len() && since_start >= Duration::from_millis(FIRST_SHOTS_MS[n]) {
+                self.first_shots += 1;
+                if let Some(shot) = self.print_shot().filter(|s| !s.black) {
+                    log::info!("Window {}: no picture from the capture after {} ms: one from PrintWindow", self.hwnd, since_start.as_millis());
+                    self.print_hash = Some(shot.hash);
+                    self.upload_print(shot.crop)?;
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        // Black pictures in the first seconds while the window is not.
+        let n = self.black_checks as usize;
+        if wgc_new && n < BLACK_CHECKS_MS.len() && since_start >= Duration::from_millis(BLACK_CHECKS_MS[n]) {
+            self.black_checks += 1;
+            if self.base_is_black() {
+                if let Some(shot) = self.print_shot().filter(|s| !s.black) {
+                    self.switch_to_print(&shot, "Windows.Graphics.Capture gives black pictures")?;
+                    return Ok(true);
+                }
+            }
+        }
+        // Not to PrintWindow when it only gives nothing new: a window that
+        // keeps still gets no pictures, and PrintWindow's own may differ on
+        // their own (the NVIDIA app: its frame changes, its content stays
+        // black). The session is opened again instead.
+        if wgc_new {
+            // A picture of its own, not the first of a reopened session.
+            if self.reopened_at.map_or(true, |t| now - t > Duration::from_millis(300)) {
+                self.reopen_after = REOPEN_AFTER;
+            }
+            self.wgc_last_new = Some(now);
+        } else if self.have_frame {
+            let since = self.wgc_last_new.or(self.start_time).map_or(Duration::ZERO, |t| now - t);
+            let since_reopen = self.reopened_at.map_or(Duration::MAX, |t| now - t);
+            if since >= self.reopen_after && since_reopen >= self.reopen_after {
+                self.reopens += 1;
+                if self.reopens <= 3 || self.reopens % 100 == 0 {
+                    log::info!(
+                        "Window {}: nothing new from the capture for {} ms: its session opened again ({} times)",
+                        self.hwnd,
+                        since.as_millis(),
+                        self.reopens
+                    );
+                }
+                self.session = None;
+                self.open_session()?;
+                self.reopened_at = Some(now);
+                self.reopen_after = (self.reopen_after * 2).min(REOPEN_AFTER_MAX);
+            }
+        }
+        Ok(false)
     }
 
     fn frame(&self, is_new_frame: bool) -> CapturedFrame {
@@ -816,24 +1127,37 @@ impl ScreenCapture for WgcWindowCapture {
         self.fps = config.fps.max(1);
         self.signals = Arc::new(Signals::default());
 
+        let began = Instant::now();
         if self.device.is_none() {
-            let (device, context) = DxgiCapture::create_d3d11_device()?;
-            // The capture's worker threads and the encoder use the device.
-            if let Ok(mt) = device.cast::<ID3D11Multithread>() {
-                unsafe {
-                    let _ = mt.SetMultithreadProtected(true);
-                }
-            }
+            // The one made ahead, unless lost since (a driver update).
+            let warm = WARM.lock().unwrap().take().filter(|w| unsafe { w.0.GetDeviceRemovedReason() }.is_ok());
+            let (device, context) = match warm {
+                Some(WarmDevice(d, c)) => (d, c),
+                None => new_device()?,
+            };
             self.device = Some(device);
             self.context = Some(context);
         }
+        let device_ms = began.elapsed().as_millis();
         self.open_session()?;
+        let session_ms = began.elapsed().as_millis();
 
         self.started_size = None;
         self.have_frame = false;
         self.next_due = None;
         self.start_time = Some(Instant::now());
         self.frames_new = 0;
+        // LUNARIS_WINDOW_PRINT=1: PrintWindow from the start (a window the
+        // capture fails without it being told, and tests).
+        self.print_mode = std::env::var("LUNARIS_WINDOW_PRINT").is_ok_and(|v| v == "1");
+        self.print_last = None;
+        self.print_hash = None;
+        self.first_shots = 0;
+        self.black_checks = 0;
+        self.wgc_last_new = None;
+        self.reopened_at = None;
+        self.reopen_after = REOPEN_AFTER;
+        self.reopens = 0;
         self.last_rect = None;
         self.follow_window_rect();
 
@@ -852,14 +1176,24 @@ impl ScreenCapture for WgcWindowCapture {
             if self.signals.closed.load(Ordering::Relaxed) {
                 return Err(MediaError::SourceClosed);
             }
+            // Slow to give one (a window that does not draw, or one the
+            // capture fails): PrintWindow's picture to start with.
+            if self.check_capture(false)? {
+                self.have_frame = true;
+                self.compose();
+                break;
+            }
         }
         log::info!(
-            "Window capture started: hwnd {} \"{}\" {}x{}{}",
+            "Window capture started: hwnd {} \"{}\" {}x{}{} in {} ms (device {} ms, session {} ms)",
             hwnd,
             window_title(hwnd),
             self.width,
             self.height,
-            if self.have_frame { "" } else { " (no frame yet)" }
+            if self.have_frame { "" } else { " (no frame yet)" },
+            began.elapsed().as_millis(),
+            device_ms,
+            session_ms - device_ms,
         );
         Ok(())
     }
@@ -887,14 +1221,29 @@ impl ScreenCapture for WgcWindowCapture {
             return Err(MediaError::SourceClosed);
         }
 
-        let mut new = if woke { self.take_latest()? } else { false };
+        let mut new = if woke && !self.print_mode {
+            self.take_latest()?
+        } else {
+            if woke {
+                // PrintWindow takes the pictures: the capture's are let go.
+                if let Some(session) = &self.session {
+                    while let Ok(frame) = session.pool.TryGetNextFrame() {
+                        let _ = frame.Close();
+                    }
+                }
+            }
+            false
+        };
+        new = self.check_capture(new)? || (new && !self.print_mode);
         let now = Instant::now();
         self.next_due = Some((due + interval).max(now));
         self.follow_window_rect();
         // Menus and lists the application opened over the window.
         let popups_changed = self.scan_popups();
         let popup_frames = self.take_popup_frames();
-        if self.have_frame && (new || popups_changed || popup_frames) {
+        // A first picture is composed too (one that comes after `start`
+        // gave up waiting would otherwise leave the sent texture empty).
+        if new || (self.have_frame && (popups_changed || popup_frames)) {
             self.compose();
             new = true;
         }
@@ -968,6 +1317,72 @@ pub fn window_is_capturable(hwnd: isize) -> bool {
 /// Whether `hwnd` is still a window.
 pub fn window_exists(hwnd: isize) -> bool {
     unsafe { IsWindow(Some(HWND(hwnd as *mut _))).as_bool() }
+}
+
+/// The visible windows of the desktop that takes input, top first, when
+/// that is not the user's ("Default"): the secure desktop of a UAC prompt
+/// (Winlogon). None on the user's desktop, or when it cannot be opened
+/// (only SYSTEM may open Winlogon's).
+fn secure_desktop_windows() -> Option<Vec<isize>> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HANDLE, LPARAM};
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, EnumDesktopWindows, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_ACCESS_FLAGS,
+        DESKTOP_CONTROL_FLAGS, DESKTOP_ENUMERATE, DESKTOP_READOBJECTS, UOI_NAME,
+    };
+    unsafe extern "system" fn each(w: HWND, lp: LPARAM) -> BOOL {
+        unsafe {
+            if IsWindowVisible(w).as_bool() {
+                (*(lp.0 as *mut Vec<isize>)).push(w.0 as isize);
+            }
+        }
+        true.into()
+    }
+    unsafe {
+        let desk = OpenInputDesktop(
+            DESKTOP_CONTROL_FLAGS(0),
+            false,
+            DESKTOP_ACCESS_FLAGS(DESKTOP_READOBJECTS.0 | DESKTOP_ENUMERATE.0),
+        )
+        .ok()?;
+        let mut name = [0u16; 64];
+        let named = GetUserObjectInformationW(
+            HANDLE(desk.0),
+            UOI_NAME,
+            Some(name.as_mut_ptr() as *mut _),
+            std::mem::size_of_val(&name) as u32,
+            None,
+        )
+        .is_ok();
+        let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+        let secure = named && !String::from_utf16_lossy(&name[..len]).eq_ignore_ascii_case("default");
+        let mut windows = Vec::new();
+        if secure {
+            let _ = EnumDesktopWindows(Some(desk), Some(each), LPARAM(&mut windows as *mut Vec<isize> as isize));
+        }
+        let _ = CloseDesktop(desk);
+        secure.then_some(windows)
+    }
+}
+
+/// A prompt on the secure desktop (UAC's "Do you want to allow this app to
+/// make changes"): its dialog, the top visible window smaller than its
+/// monitor (behind it is the dimmed picture of the desktop, as large as the
+/// monitor). None while the user's desktop takes input.
+pub fn secure_desktop_prompt() -> Option<isize> {
+    secure_desktop_windows()?.into_iter().find(|&w| {
+        let Some((l, t, r, b)) = window_frame_rect(w) else { return false };
+        let Some((ml, mt, mr, mb)) = monitor_of(w) else { return false };
+        let (width, height) = (r - l, b - t);
+        width >= 64 && height >= 64 && (width < mr - ml || height < mb - mt)
+    })
+}
+
+/// Whether `hwnd` is a window of the secure desktop (a UAC prompt's).
+/// Windows.Graphics.Capture and the helper (the user's) cannot see it: it
+/// is captured from the screen, in this process (SYSTEM).
+pub fn on_secure_desktop(hwnd: isize) -> bool {
+    secure_desktop_windows().is_some_and(|w| w.contains(&hwnd))
 }
 
 /// The rectangle of the monitor `hwnd` covers when it is fullscreen: it

@@ -46,6 +46,8 @@ pub mod windows;
 #[cfg(target_os = "windows")]
 pub mod windows_wgc;
 #[cfg(target_os = "windows")]
+pub mod windows_printwindow;
+#[cfg(target_os = "windows")]
 pub mod wgc_helper;
 #[cfg(all(test, target_os = "windows"))]
 mod windows_wgc_hw_test;

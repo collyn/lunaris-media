@@ -1607,6 +1607,9 @@ pub struct WindowsScreenCapture {
     /// `window:<hwnd>` ids: one application window (Windows.Graphics.Capture,
     /// through a helper when this process is SYSTEM).
     window: Option<Box<dyn ScreenCapture + Sync>>,
+    /// `window` is a prompt's of the secure desktop (UAC): its part of the
+    /// screen, captured here (SYSTEM), not by the helper.
+    window_secure: bool,
     /// The window of a `window:<hwnd>` id (0: a monitor is captured).
     window_hwnd: isize,
     /// That window covers its monitor (fullscreen, a game): the monitor is
@@ -1636,6 +1639,7 @@ impl WindowsScreenCapture {
             promised_pacing: std::sync::atomic::AtomicBool::new(false),
             gdi_next_due: None,
             window: None,
+            window_secure: false,
             window_hwnd: 0,
             window_fullscreen: false,
             fullscreen_change_since: None,
@@ -1672,14 +1676,28 @@ impl ScreenCapture for WindowsScreenCapture {
                 log::info!("Window {hwnd} is fullscreen on a monitor DXGI does not list here: capturing the window");
             }
             self.window_fullscreen = false;
+            // A UAC prompt: on the secure desktop, which only SYSTEM sees.
+            let secure = crate::capture::windows_wgc::on_secure_desktop(hwnd);
+            if secure != self.window_secure {
+                self.window = None;
+            }
             if self.window.is_none() {
-                self.window = Some(crate::capture::wgc_helper::create_window_capture()?);
+                self.window = Some(if secure {
+                    log::info!("Window {hwnd} is on the secure desktop (a UAC prompt): its part of the screen");
+                    let mut region = crate::capture::windows_wgc::RegionWindowCapture::new()?;
+                    crate::capture::windows_wgc::WindowSource::set_follow_size(&mut region, true);
+                    Box::new(region)
+                } else {
+                    crate::capture::wgc_helper::create_window_capture()?
+                });
+                self.window_secure = secure;
             }
             self.display_id = display_id.to_string();
             self.config = Some(config.clone());
             return self.window.as_mut().unwrap().start(display_id, config).await;
         }
         self.window = None;
+        self.window_secure = false;
         self.window_hwnd = 0;
         self.window_fullscreen = false;
         self.start_monitor(display_id, config).await

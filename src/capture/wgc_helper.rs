@@ -63,6 +63,15 @@ fn next_tick(due: Option<Instant>, now: Instant, interval: Duration) -> Instant 
 const KEY_HELPER: u64 = 0;
 const KEY_AGENT: u64 = 1;
 
+/// Takes `mutex` with `key`. AcquireSync's WAIT_TIMEOUT (and
+/// WAIT_ABANDONED) are success codes, which `windows`' Result takes for
+/// Ok: the texture is not taken then, and a copy into or out of it is
+/// dropped (the picture stays as it was).
+fn acquire(mutex: &IDXGIKeyedMutex, key: u64, ms: u32) -> bool {
+    let hr = unsafe { (Interface::vtable(mutex).AcquireSync)(Interface::as_raw(mutex), key, ms) };
+    hr == S_OK
+}
+
 // ---------------------------------------------------------------------------
 // Protocol: [u32 len][u8 tag][payload], little-endian.
 // ---------------------------------------------------------------------------
@@ -387,6 +396,8 @@ pub fn run_helper() -> i32 {
         }
     });
 
+    // Most helpers are started ahead and wait: ready for their window.
+    crate::capture::windows_wgc::prewarm();
     let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(_) => return 3,
@@ -395,6 +406,10 @@ pub fn run_helper() -> i32 {
         let mut capture: Option<Box<dyn crate::capture::windows_wgc::WindowSource>> = None;
         let mut ring: Option<SharedRing> = None;
         let mut generation = 0u32;
+        let (mut dropped, mut dropped_since) = (0u32, Instant::now());
+        // New pictures of the window, and sent: the first 5 s of a capture, then every 30 s.
+        let (mut stats_from, mut taken, mut sent_count): (Option<Instant>, u32, u32) = (None, 0, 0);
+        let mut first_stats = true;
         let mut current: Option<(i64, u32)> = None;
         loop {
             if send_helper_log(&mut output).is_err() {
@@ -455,6 +470,15 @@ pub fn run_helper() -> i32 {
                     }
                 };
                 capture = Some(c);
+                (stats_from, taken, sent_count, first_stats) = (Some(Instant::now()), 0, 0, true);
+            }
+            // The first 5 s, then every 30 s: a window whose pictures stop
+            // shows here.
+            let span = if first_stats { 5 } else { 30 };
+            if stats_from.is_some_and(|t| t.elapsed() >= Duration::from_secs(span)) {
+                let what = if first_stats { "first 5 s" } else { "last 30 s" };
+                let _ = FromHelper::Log(format!("{what}: {taken} new pictures of the window, {sent_count} sent")).send(&mut output);
+                (stats_from, taken, sent_count, first_stats) = (Some(Instant::now()), 0, 0, false);
             }
             let c = capture.as_mut().unwrap();
 
@@ -475,6 +499,7 @@ pub fn run_helper() -> i32 {
                     if !frame.is_new_frame || frame.width == 0 {
                         continue;
                     }
+                    taken += 1;
                     let GpuBuffer::D3D11Texture { texture, .. } = &frame.buffer else { continue };
                     let Some((dev_ptr, ctx_ptr)) = c.get_d3d11_device() else { continue };
                     let device_raw = dev_ptr as *mut std::ffi::c_void;
@@ -522,7 +547,7 @@ pub fn run_helper() -> i32 {
                         let slot = r.next;
                         r.next = (r.next + 1) % SLOTS;
                         let (tex, mutex) = &r.textures[slot];
-                        if unsafe { mutex.AcquireSync(KEY_HELPER, 0) }.is_err() {
+                        if !acquire(mutex, KEY_HELPER, 0) {
                             continue;
                         }
                         unsafe {
@@ -542,10 +567,17 @@ pub fn run_helper() -> i32 {
                             return 0;
                         }
                         sent = true;
+                        sent_count += 1;
                         break;
                     }
                     if !sent {
-                        log::debug!("wgc helper: every slot busy, frame dropped");
+                        dropped += 1;
+                    }
+                    if dropped > 0 && dropped_since.elapsed() >= Duration::from_secs(5) {
+                        let _ = FromHelper::Log(format!("{dropped} frames dropped in 5 s: every slot held by the agent"))
+                            .send(&mut output);
+                        dropped = 0;
+                        dropped_since = Instant::now();
                     }
                 }
                 Err(MediaError::CaptureReinit) => {
@@ -977,7 +1009,8 @@ impl WgcHelperCapture {
                 let Some((tex, mutex)) = ring.textures.get(slot as usize).cloned() else {
                     return Ok(false);
                 };
-                if unsafe { mutex.AcquireSync(KEY_AGENT, 100) }.is_err() {
+                if !acquire(&mutex, KEY_AGENT, 100) {
+                    log::warn!("Window capture helper: frame in slot {slot} not taken (the helper still holds it)");
                     return Ok(false);
                 }
                 let mut copied = false;
