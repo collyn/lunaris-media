@@ -85,13 +85,13 @@ type XErrorHandler =
 /// The handler is process-wide, so it is installed only around our own
 /// requests, with `X11_MUTEX` held, and the previous one is put back on drop
 /// (as `linux_nvfbc` does).
-struct XErrorTrap {
+pub(crate) struct XErrorTrap {
     previous: XErrorHandler,
 }
 
 impl XErrorTrap {
     /// Caller holds `X11_MUTEX`.
-    fn install() -> Self {
+    pub(crate) fn install() -> Self {
         TRAPPED_X_ERROR.store(0, Ordering::Relaxed);
         let previous = unsafe { xlib::XSetErrorHandler(Some(trap_x_error)) };
         Self { previous }
@@ -99,7 +99,7 @@ impl XErrorTrap {
 
     /// The error caught since `install`. A request with a reply reports its
     /// error before it returns; one without (XShmAttach) only after XSync.
-    fn error(&self) -> Option<u8> {
+    pub(crate) fn error(&self) -> Option<u8> {
         match TRAPPED_X_ERROR.load(Ordering::Relaxed) {
             0 => None,
             code => Some(code),
@@ -140,7 +140,7 @@ fn clamp_to_root(
 /// Checks that an XImage holds at least `width`x`height` pixels of 32 bits
 /// each and returns its row length in bytes. Other formats (a 16-bit screen)
 /// are not BGRA and are refused rather than read as if they were.
-fn image_layout(
+pub(crate) fn image_layout(
     bits_per_pixel: i32,
     bytes_per_line: i32,
     image_width: i32,
@@ -167,7 +167,7 @@ fn image_layout(
 /// Copies `height` rows of `width` 32-bit pixels, `bytes_per_line` apart in
 /// `src`, into `dst` as tightly packed BGRA. Rows can be padded, so the image
 /// is never read as one `width*height*4` block.
-fn copy_image_rows(
+pub(crate) fn copy_image_rows(
     src: &[u8],
     bytes_per_line: usize,
     width: usize,

@@ -493,7 +493,10 @@ fn mapping_for(display: Option<&str>) -> Option<(ScreenRegion, ScreenRegion)> {
 /// XWayland or X11) is the generic fallback.
 #[cfg(target_os = "linux")]
 fn desktop_layout() -> Vec<ScreenRegion> {
-    if let Some(regions) = kscreen_layout() {
+    // kscreen-doctor is KDE's on Wayland; under X11 (another desktop's
+    // session) it can wait for a KScreen that never answers: xrandr.
+    let wayland = std::env::var("WAYLAND_DISPLAY").is_ok_and(|w| !w.is_empty());
+    if let Some(regions) = wayland.then(kscreen_layout).flatten() {
         if !regions.is_empty() {
             return regions;
         }
@@ -1410,11 +1413,27 @@ impl InputInjector {
                 }
             }
             Backend::X11(x11) => {
+                // An application window's stream: its pictures are the
+                // window's rectangle (`set_capture_region_for`).
+                let display = self.display.lock().ok().and_then(|d| d.clone());
+                let window = display
+                    .as_deref()
+                    .filter(|d| d.starts_with("window:"))
+                    .and_then(|d| mapping_for(Some(d)))
+                    .map(|(target, _)| target);
                 let _lock = crate::X11_MUTEX.lock().unwrap();
                 unsafe {
                     if reference_width > 0 && reference_height > 0 {
-                        let abs_x = x11.monitor_x + (x * x11.monitor_width) / reference_width;
-                        let abs_y = x11.monitor_y + (y * x11.monitor_height) / reference_height;
+                        let (abs_x, abs_y) = match window {
+                            Some(t) => (t.x + (x * t.width) / reference_width, t.y + (y * t.height) / reference_height),
+                            None => (
+                                x11.monitor_x + (x * x11.monitor_width) / reference_width,
+                                x11.monitor_y + (y * x11.monitor_height) / reference_height,
+                            ),
+                        };
+                        if let Ok(mut p) = DESKTOP_POINTER.lock() {
+                            *p = window.map(|_| (abs_x, abs_y));
+                        }
                         xtest::XTestFakeMotionEvent(x11.display, x11.screen, abs_x, abs_y, 0);
                     }
                 }
@@ -1662,6 +1681,10 @@ impl InputInjector {
                 unsafe {
                     if let Some(keysym) = vk_to_keysym(vk_code) {
                         let keycode = xlib::XKeysymToKeycode(x11.display, keysym as xlib::KeySym);
+                        // X keycodes are the kernel's plus 8.
+                        if keycode > 8 && secure_attention(keycode as u16 - 8, is_press) {
+                            return;
+                        }
                         if keycode > 0 {
                             let press_val = if is_press { 1 } else { 0 };
                             xtest::XTestFakeKeyEvent(x11.display, keycode as u32, press_val, 0);
@@ -1734,6 +1757,9 @@ impl InputInjector {
                 // X keycodes are the kernel's plus 8, up to 255.
                 if !(1..=247).contains(&code) {
                     return false;
+                }
+                if secure_attention(code as u16, is_press) {
+                    return true;
                 }
                 let _lock = crate::X11_MUTEX.lock().unwrap();
                 unsafe {

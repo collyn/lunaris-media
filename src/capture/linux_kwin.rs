@@ -638,8 +638,8 @@ impl ScreenCapture for KwinWindowCapture {
     }
 }
 
-/// Whether the desktop's screen is locked (KDE's lock screen, through the
-/// freedesktop ScreenSaver API), looked at most once a second. A window is
+/// Whether the desktop's screen is locked (through the first ScreenSaver
+/// D-Bus API that answers), looked at most once a second. A window is
 /// not shown then: its viewer is sent to the whole screen, to unlock it.
 pub fn screen_locked() -> bool {
     static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
@@ -649,13 +649,27 @@ pub fn screen_locked() -> bool {
             return locked;
         }
     }
-    let locked = std::process::Command::new("busctl")
-        .args(["--user", "--timeout=1", "call", "org.freedesktop.ScreenSaver", "/ScreenSaver", "org.freedesktop.ScreenSaver", "GetActive"])
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "b true");
+    // KDE and Xfce answer the freedesktop name; Cinnamon, GNOME and MATE
+    // their own.
+    let locked = [
+        ("org.freedesktop.ScreenSaver", "/ScreenSaver", "org.freedesktop.ScreenSaver"),
+        ("org.cinnamon.ScreenSaver", "/org/cinnamon/ScreenSaver", "org.cinnamon.ScreenSaver"),
+        ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver"),
+        ("org.mate.ScreenSaver", "/org/mate/ScreenSaver", "org.mate.ScreenSaver"),
+    ]
+    .iter()
+    .find_map(|(name, path, iface)| {
+        std::process::Command::new("busctl")
+            // Not started by asking (D-Bus activation would start another
+            // desktop's screensaver).
+            .args(["--user", "--timeout=1", "--auto-start=no", "call", name, path, iface, "GetActive"])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "b true")
+    })
+    .unwrap_or(false);
     *last = Some((Instant::now(), locked));
     locked
 }
@@ -665,7 +679,7 @@ pub fn screen_locked() -> bool {
 /// cut from a larger one ("conformance window"); the cut VAAPI on AMD writes
 /// showed broken, green pictures in Windows' D3D11 decoder, which then hung
 /// (a maximised window, 1920x1036; 2026-12-13).
-fn stream_size_of(size: (u32, u32)) -> (u32, u32) {
+pub(crate) fn stream_size_of(size: (u32, u32)) -> (u32, u32) {
     ((size.0 & !7).max(64), (size.1 & !7).max(64))
 }
 

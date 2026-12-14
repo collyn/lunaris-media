@@ -3801,24 +3801,18 @@ impl VideoEncoder for FfmpegEncoder {
         // at the start of the next frame (`apply_amf_bitrate`), and not for
         // every small step of the client's estimate: each opening starts
         // with a key frame.
-        if self.info.as_ref().map(|i| i.hw_type) == Some(HwAccelType::Amf) {
+        //
+        // FFmpeg's VAAPI encoders likewise fix the rate control when they are
+        // opened (libavcodec/vaapi_encode.c `vaapi_encode_init_rate_control`,
+        // FFmpeg 8.1: `rc_params.bits_per_second` and `fr_params.framerate`
+        // are built once from the codec context and sent as global
+        // parameters). Opened again for each step of the client's estimate
+        // (one a second, +16 kbps), an hevc_vaapi stream was a key frame a
+        // second with its rate control starting over: a blurred picture.
+        if matches!(self.info.as_ref().map(|i| i.hw_type), Some(HwAccelType::Amf | HwAccelType::Vaapi)) {
             let current = self.config.as_ref().map(|c| c.bitrate_kbps).unwrap_or(bitrate_kbps);
             self.amf_bitrate_pending = (bitrate_kbps != current).then_some(bitrate_kbps);
             return Ok(());
-        }
-
-        // FFmpeg's VAAPI encoders fix the rate control when they are opened
-        // (libavcodec/vaapi_encode.c `vaapi_encode_init_rate_control`, FFmpeg
-        // 8.1: `rc_params.bits_per_second` and `fr_params.framerate` are
-        // built once from the codec context and sent as global parameters),
-        // so writing the codec context below changed nothing. Open the
-        // encoder again with the new bitrate; capture keeps running, and the
-        // new session starts with an IDR frame.
-        if self.info.as_ref().map(|i| i.hw_type) == Some(HwAccelType::Vaapi) {
-            if self.config.as_ref().map(|c| c.bitrate_kbps) == Some(bitrate_kbps) {
-                return Ok(());
-            }
-            return self.reopen(|config| config.bitrate_kbps = bitrate_kbps);
         }
 
         unsafe {
@@ -4015,7 +4009,8 @@ impl VideoEncoder for FfmpegEncoder {
     }
 }
 
-/// How long an AMF encoder runs between two openings for a new bitrate.
+/// How long an AMF or VAAPI encoder runs between two openings for a new
+/// bitrate.
 const AMF_REOPEN_SPACING: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Whether an AMF encoder at `current` kbps is opened again for `wanted`:
@@ -4031,7 +4026,7 @@ fn amf_reopens_for(current: u32, wanted: u32, since_last: Option<std::time::Dura
 }
 
 impl FfmpegEncoder {
-    /// Opens an AMF encoder again with the bitrate `set_bitrate` left
+    /// Opens an AMF or VAAPI encoder again with the bitrate `set_bitrate` left
     /// waiting, when `amf_reopens_for` says so; otherwise it waits on.
     fn apply_amf_bitrate(&mut self) {
         let Some(wanted) = self.amf_bitrate_pending else {

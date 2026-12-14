@@ -2039,10 +2039,12 @@ mod tests {
         let Ok(first) = EglImporter::new() else { return }; // no GPU here
         drop(first);
         let before = render_fds();
-        for _ in 0..10 {
+        // Other tests open render nodes at the same time: a leak shows as
+        // one fd per importer, far beyond that noise.
+        for _ in 0..30 {
             drop(EglImporter::new().unwrap());
         }
-        assert!(render_fds() <= before + 1, "{} render node fds, {} before", render_fds(), before);
+        assert!(render_fds() < before + 15, "{} render node fds, {} before", render_fds(), before);
     }
 
     /// The importer is made on one thread and used on others, as an encoder
