@@ -240,10 +240,27 @@ pub fn run_script(js: String) {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let _ = std::thread::Builder::new().name("lunaris-kwin-script".into()).spawn(move || {
-        let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        // Only in the session's own runtime directory (0700): KWin runs the
+        // file it is given, and a name another user could guess in /tmp
+        // could be put there first (a link, or a script of theirs).
+        let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()).map(std::path::PathBuf::from) else {
+            log::warn!("KWin script: no XDG_RUNTIME_DIR, not run");
+            return;
+        };
         let name = format!("lunaris-{}-{n}", std::process::id());
         let path = dir.join(format!("{name}.js"));
-        if let Err(e) = std::fs::write(&path, js) {
+        let written = {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&path)
+                .and_then(|mut f| f.write_all(js.as_bytes()))
+        };
+        if let Err(e) = written {
             log::warn!("KWin script {}: {e}", path.display());
             return;
         }
