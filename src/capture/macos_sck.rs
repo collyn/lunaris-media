@@ -51,6 +51,26 @@ pub(crate) fn shareable_content() -> Result<Retained<SCShareableContent>, MediaE
     }
 }
 
+/// All windows ScreenCaptureKit can capture, off screen ones included (a
+/// window behind others, in another Space).
+pub(crate) fn shareable_content_all() -> Result<Retained<SCShareableContent>, MediaError> {
+    let (tx, rx) = mpsc::channel::<Handed<Result<Retained<SCShareableContent>, String>>>();
+    let tx = Mutex::new(tx);
+    let block = RcBlock::new(move |content: *mut SCShareableContent, err: *mut NSError| {
+        let answer = match unsafe { Retained::retain(content) } {
+            Some(c) => Ok(c),
+            None => Err(ns_error(err)),
+        };
+        let _ = tx.lock().map(|tx| tx.send(Handed(answer)));
+    });
+    unsafe { SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler(true, false, &block) };
+    match rx.recv_timeout(SCK_TIMEOUT) {
+        Ok(Handed(Ok(c))) => Ok(c),
+        Ok(Handed(Err(e))) => Err(MediaError::CaptureError(format!("ScreenCaptureKit could not list the windows ({e})"))),
+        Err(_) => Err(MediaError::CaptureError("ScreenCaptureKit did not answer".into())),
+    }
+}
+
 /// Runs a ScreenCaptureKit call that reports through a completion handler.
 pub(crate) fn wait_completion(
     call: impl FnOnce(&block2::DynBlock<dyn Fn(*mut NSError)>),

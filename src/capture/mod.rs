@@ -46,6 +46,8 @@ pub mod linux_x11;
 pub mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_sck;
+#[cfg(target_os = "macos")]
+pub mod macos_windows;
 /// NvFBC bindings, loaded with dlopen so the agent runs without the NVIDIA driver.
 #[cfg(target_os = "linux")]
 mod nvfbc;
@@ -480,6 +482,11 @@ pub fn create_capture_for(display_id: &str) -> Result<Box<dyn ScreenCapture>, Me
         }
         log::info!("Using KWin's stream of {display_id}");
         return Ok(Box::new(linux_kwin::KwinWindowCapture::new()?));
+    }
+    #[cfg(target_os = "macos")]
+    if macos_windows::parse_window_id(display_id).is_some() {
+        log::info!("Using ScreenCaptureKit's stream of {display_id}");
+        return Ok(Box::new(macos::MacWindowCapture::new()?));
     }
     let _ = display_id;
     create_screen_capture()

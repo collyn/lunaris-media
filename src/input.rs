@@ -308,6 +308,7 @@ pub struct ScreenRegion {
 }
 
 impl ScreenRegion {
+    #[cfg(target_os = "linux")]
     fn union(self, other: ScreenRegion) -> ScreenRegion {
         let x0 = self.x.min(other.x);
         let y0 = self.y.min(other.y);
@@ -456,6 +457,25 @@ pub fn set_capture_region(target: ScreenRegion) {
 #[cfg(target_os = "linux")]
 pub fn set_capture_region_for(display_id: &str, target: ScreenRegion) {
     set_mapping(Some(display_id), target, desktop_layout());
+}
+
+/// The same on macOS (points): an application window's place.
+#[cfg(target_os = "macos")]
+pub fn set_capture_region_for(display_id: &str, target: ScreenRegion) {
+    log::info!("Input mapping of {display_id}: {target:?}");
+    crate::input_macos::set_region_for(display_id, (target.x as f64, target.y as f64, target.width as f64, target.height as f64));
+}
+
+/// The pointer's place on the desktop (points).
+#[cfg(target_os = "macos")]
+pub fn desktop_pointer() -> Option<(i32, i32)> {
+    Some(crate::input_macos::desktop_pointer())
+}
+
+/// Whether the left button is held down now.
+#[cfg(target_os = "macos")]
+pub fn left_button_held() -> bool {
+    crate::input_macos::left_button_held()
 }
 
 #[cfg(target_os = "linux")]

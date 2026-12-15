@@ -80,12 +80,49 @@ fn clamp_to_desktop(p: CGPoint) -> CGPoint {
 /// The point a position in a picture of `reference` size aims at, on the
 /// display `display` (a CGDirectDisplayID; else the main one). Past the
 /// picture's edge goes on onto the next display.
+/// The desktop's part streamed for each display id that is not a display (an
+/// application window, `window:<id>`): its frame in points.
+static REGIONS: std::sync::Mutex<Vec<(String, (f64, f64, f64, f64))>> = std::sync::Mutex::new(Vec::new());
+
+/// Absolute moves of display `display_id`'s viewer land in `region` (points:
+/// x, y, width, height), a window's place.
+pub(crate) fn set_region_for(display_id: &str, region: (f64, f64, f64, f64)) {
+    let mut all = REGIONS.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(d, _)| d != display_id);
+    all.push((display_id.to_string(), region));
+}
+
+/// The pointer's place on the desktop (points).
+pub(crate) fn desktop_pointer() -> (i32, i32) {
+    let p = pointer();
+    (p.x.round() as i32, p.y.round() as i32)
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGEventSourceButtonState(state: i32, button: u32) -> u8;
+}
+
+/// Whether the left button is down now (whoever pressed it).
+pub(crate) fn left_button_held() -> bool {
+    // kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft.
+    unsafe { CGEventSourceButtonState(0, 0) != 0 }
+}
+
 pub(crate) fn display_point(
     display: Option<&str>,
     x: i32,
     y: i32,
     reference: (i32, i32),
 ) -> CGPoint {
+    let region = display.and_then(|d| {
+        REGIONS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(id, _)| id == d).map(|(_, r)| *r)
+    });
+    if let Some((rx, ry, rw, rh)) = region {
+        let px = rx + (x as f64 + 0.5) * rw / reference.0.max(1) as f64;
+        let py = ry + (y as f64 + 0.5) * rh / reference.1.max(1) as f64;
+        return clamp_to_desktop(CGPoint::new(px, py));
+    }
     let id = display
         .and_then(|d| d.parse::<u32>().ok())
         .unwrap_or_else(|| CGDisplay::main().id);
