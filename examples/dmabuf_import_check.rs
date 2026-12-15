@@ -321,6 +321,7 @@ mod linux {
                             size: 0,
                             width: w,
                             height: h,
+                            origin: (0, 0),
                             fourcc: format,
                             aux_planes: aux,
                         };

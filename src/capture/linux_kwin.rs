@@ -52,6 +52,9 @@ pub mod state {
     pub const FULLSCREEN: u32 = 0x8;
     pub const SKIP_TASKBAR: u32 = 0x1000;
     pub const SKIP_SWITCHER: u32 = 0x40000;
+    /// Being moved by the window manager now (its title bar dragged; told
+    /// by the GNOME extension).
+    pub const MOVING: u32 = 0x80000;
 }
 
 /// A window of the desktop as KWin describes it.
@@ -461,8 +464,43 @@ pub fn parse_window_id(display_id: &str) -> Option<isize> {
 /// How often the window's place is looked at again for the pointer mapping.
 const GEOMETRY_EVERY: Duration = Duration::from_millis(200);
 
-/// The capture of one window (`window:<handle>`) through KWin.
+/// Whose stream of a window a [`KwinWindowCapture`] reads: KWin's
+/// (zkde_screencast) or Mutter's (GNOME, `linux_gnome`). Both are a PipeWire
+/// node of the window; the rest is the same.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Compositor {
+    Kwin,
+    Gnome,
+}
+
+impl Compositor {
+    fn window(self, handle: isize) -> Option<KwinWindow> {
+        match self {
+            Compositor::Kwin => window(handle),
+            Compositor::Gnome => super::linux_gnome::window(handle),
+        }
+    }
+
+    /// The window's PipeWire node, and what keeps the stream open.
+    fn stream(self, handle: isize) -> Result<(u32, Box<dyn Send>), String> {
+        match self {
+            Compositor::Kwin => stream_window(handle).map(|(n, s)| (n, Box::new(s) as Box<dyn Send>)),
+            Compositor::Gnome => super::linux_gnome::stream_window(handle).map(|(n, s)| (n, Box::new(s) as Box<dyn Send>)),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Compositor::Kwin => "KWin",
+            Compositor::Gnome => "Mutter",
+        }
+    }
+}
+
+/// The capture of one window (`window:<handle>`) through the compositor's
+/// stream of it (KWin's or Mutter's).
 pub struct KwinWindowCapture {
+    compositor: Compositor,
     pipewire: PipeWireCapture,
     handle: isize,
     display_id: String,
@@ -478,11 +516,38 @@ pub struct KwinWindowCapture {
     pending: Option<CapturedFrame>,
     /// The re-initialisation is only the encoder's: the KWin stream stays.
     reinit: bool,
+    /// The stream's settings and zero-copy choice (for the menus' stream).
+    config: Option<StreamConfig>,
+    passthrough: Option<bool>,
+    /// While the window has a menu open (GNOME: a window of its own, left
+    /// out of the window's stream), its pictures are taken from the screen
+    /// at the window's place: this stream, made while one is open.
+    menus: MenuArea,
 }
+
+#[derive(Default)]
+struct MenuArea {
+    capture: Option<PipeWireCapture>,
+    starting: Option<tokio::sync::oneshot::Receiver<Result<(u32, super::linux_gnome::WindowStream), String>>>,
+    /// When a menu was last seen open; when the screen's stream last failed.
+    seen: Option<Instant>,
+    failed_at: Option<Instant>,
+}
+
+/// The screen's stream is kept this long after the last menu closed (a
+/// menu opened from another one, a list opened again).
+const MENU_LINGER: Duration = Duration::from_millis(400);
+/// After the screen's stream failed or did not fit, not tried again sooner.
+const MENU_RETRY: Duration = Duration::from_secs(30);
 
 impl KwinWindowCapture {
     pub fn new() -> Result<Self, MediaError> {
+        Self::of(Compositor::Kwin)
+    }
+
+    pub fn of(compositor: Compositor) -> Result<Self, MediaError> {
         Ok(Self {
+            compositor,
             pipewire: PipeWireCapture::new()?,
             handle: 0,
             display_id: String::new(),
@@ -491,7 +556,96 @@ impl KwinWindowCapture {
             size: None,
             pending: None,
             reinit: false,
+            config: None,
+            passthrough: None,
+            menus: MenuArea::default(),
         })
+    }
+
+    /// GNOME: the menus' stream is started while the window has a menu open
+    /// (then sent instead of the window's), and stopped when none is.
+    async fn follow_menus(&mut self) {
+        if self.compositor != Compositor::Gnome {
+            return;
+        }
+        let open = !super::linux_gnome::menus_of(self.handle).is_empty();
+        if open {
+            self.menus.seen = Some(Instant::now());
+        }
+        let m = &mut self.menus;
+        if open
+            && m.capture.is_none()
+            && m.starting.is_none()
+            && !m.failed_at.is_some_and(|t| t.elapsed() < MENU_RETRY)
+        {
+            if let Some(area) = self.compositor.window(self.handle).map(|w| w.geometry).filter(|g| g.2 > 0 && g.3 > 0) {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(super::linux_gnome::stream_area(area));
+                });
+                log::info!("Window {}: a menu is open: its place on the screen {area:?} is streamed", self.handle);
+                m.starting = Some(rx);
+            }
+        }
+        if let Some(rx) = m.starting.as_mut() {
+            match rx.try_recv() {
+                Ok(Ok((node, stream))) => {
+                    m.starting = None;
+                    let started = PipeWireCapture::new().and_then(|mut capture| {
+                        if let Some(on) = self.passthrough {
+                            capture.set_dmabuf_passthrough(on);
+                        }
+                        let config = self.config.clone().ok_or(MediaError::CaptureNotStarted)?;
+                        capture.start_node(node, &config, Box::new(move || drop(stream)))?;
+                        Ok(capture)
+                    });
+                    match started {
+                        Ok(capture) => m.capture = Some(capture),
+                        Err(e) => {
+                            log::warn!("Window {}: the menus' stream: {e}", self.handle);
+                            m.failed_at = Some(Instant::now());
+                        }
+                    }
+                }
+                Ok(Err(e)) => {
+                    log::warn!("Window {}: the menus' stream: {e}", self.handle);
+                    m.starting = None;
+                    m.failed_at = Some(Instant::now());
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => m.starting = None,
+            }
+        }
+        if m.capture.is_some() && !m.seen.is_some_and(|t| t.elapsed() < MENU_LINGER) {
+            log::info!("Window {}: no menu open: the window's own stream again", self.handle);
+            self.stop_menus().await;
+        }
+    }
+
+    async fn stop_menus(&mut self) {
+        if let Some(mut capture) = self.menus.capture.take() {
+            capture.stop().await.ok();
+        }
+    }
+
+    /// The next picture: the menus' stream's while it runs (a picture of
+    /// the window's size), else the window's.
+    async fn next_picture(&mut self) -> Result<CapturedFrame, MediaError> {
+        if let Some(capture) = self.menus.capture.as_mut() {
+            match capture.next_frame().await {
+                Ok(frame) if frame.width == 0 || Some((frame.width, frame.height)) == self.size => return Ok(frame),
+                Ok(frame) => {
+                    log::warn!(
+                        "Window {}: the screen's pictures are {}x{}, not the window's {:?}: menus are not shown",
+                        self.handle, frame.width, frame.height, self.size
+                    );
+                }
+                Err(e) => log::warn!("Window {}: the menus' stream ended: {e}", self.handle),
+            }
+            self.menus.failed_at = Some(Instant::now());
+            self.stop_menus().await;
+        }
+        self.pipewire.next_frame().await
     }
 
     /// Absolute pointer moves of this stream land on the window where it is.
@@ -500,7 +654,7 @@ impl KwinWindowCapture {
             return;
         }
         self.region_at = Some(Instant::now());
-        let Some(w) = window(self.handle) else { return };
+        let Some(w) = self.compositor.window(self.handle) else { return };
         if self.region == Some(w.geometry) || w.geometry.2 == 0 || w.geometry.3 == 0 {
             return;
         }
@@ -516,7 +670,11 @@ impl KwinWindowCapture {
 #[async_trait::async_trait]
 impl ScreenCapture for KwinWindowCapture {
     async fn list_displays(&self) -> Result<Vec<DisplayInfo>, MediaError> {
-        Ok(windows()
+        let listed = match self.compositor {
+            Compositor::Kwin => windows(),
+            Compositor::Gnome => super::linux_gnome::windows(),
+        };
+        Ok(listed
             .into_iter()
             .map(|w| DisplayInfo {
                 id: format!("window:{}", w.handle),
@@ -537,30 +695,42 @@ impl ScreenCapture for KwinWindowCapture {
             return Ok(());
         }
         self.pipewire.stop().await.ok();
+        self.stop_menus().await;
+        self.menus = MenuArea::default();
+        self.config = Some(config.clone());
         self.pending = None;
         self.size = None;
         let started = Instant::now();
-        // A window just opened may not be known to KWin's screencast yet.
+        // A window just opened may not be known to the screencast yet.
+        let compositor = self.compositor;
         let (node, stream) = loop {
-            let result = tokio::task::spawn_blocking(move || stream_window(handle))
+            let result = tokio::task::spawn_blocking(move || compositor.stream(handle))
                 .await
-                .map_err(|e| MediaError::CaptureError(format!("KWin stream task: {e}")))?;
+                .map_err(|e| MediaError::CaptureError(format!("{} stream task: {e}", compositor.name())))?;
             match result {
                 Ok(stream) => break stream,
-                Err(e) if started.elapsed() < Duration::from_secs(2) && window(handle).is_some() => {
+                Err(e) if started.elapsed() < Duration::from_secs(2) && compositor.window(handle).is_some() => {
                     log::debug!("Window {handle}: {e}; asking again");
                     tokio::time::sleep(Duration::from_millis(200)).await;
                 }
                 Err(e) => return Err(MediaError::CaptureError(e)),
             }
         };
-        log::info!("Window {handle}: KWin stream on PipeWire node {node} in {} ms", started.elapsed().as_millis());
+        log::info!("Window {handle}: {} stream on PipeWire node {node} in {} ms", compositor.name(), started.elapsed().as_millis());
         self.handle = handle;
         self.display_id = display_id.to_string();
         self.region = None;
         self.region_at = None;
         self.map_input();
-        // The KWin stream stays open while PipeWire reads it.
+        if compositor == Compositor::Gnome {
+            // Mutter draws the window into a buffer of its screen's size and
+            // names the window's part of it, shadow included: the frame is
+            // sent (as KWin's stream is).
+            self.pipewire.set_cropped(Some(std::sync::Arc::new(move |picture| {
+                super::linux_gnome::frame_in_picture(handle, picture)
+            })));
+        }
+        // The compositor's stream stays open while PipeWire reads it.
         self.pipewire.start_node(node, config, Box::new(move || drop(stream)))?;
         // The window's own size, from its first picture (KWin's geometry
         // when none comes in time).
@@ -579,18 +749,19 @@ impl ScreenCapture for KwinWindowCapture {
         if self.size.is_none() {
             // The stream is the window with its frame (title bar, borders):
             // the viewer's window has none, the host's is shown.
-            self.size = window(handle).map(|w| (w.geometry.2, w.geometry.3)).filter(|s| s.0 > 0 && s.1 > 0);
+            self.size = compositor.window(handle).map(|w| (w.geometry.2, w.geometry.3)).filter(|s| s.0 > 0 && s.1 > 0);
         }
         log::info!("Window {handle}: {:?} pictures", self.size);
         Ok(())
     }
 
     async fn next_frame(&mut self) -> Result<CapturedFrame, MediaError> {
-        if window(self.handle).is_none() {
+        if self.compositor.window(self.handle).is_none() {
             // Closed: the pipeline ends.
             return Err(MediaError::SourceClosed);
         }
         self.map_input();
+        self.follow_menus().await;
         if screen_locked() {
             // Nothing of the window while the screen is locked (KWin's
             // stream would go on showing it): the last picture is sent
@@ -609,7 +780,7 @@ impl ScreenCapture for KwinWindowCapture {
         }
         let frame = match self.pending.take() {
             Some(frame) => frame,
-            None => self.pipewire.next_frame().await?,
+            None => self.next_picture().await?,
         };
         if frame.width > 0 && frame.height > 0 && self.size != Some((frame.width, frame.height)) {
             log::info!("Window {}: now {}x{}", self.handle, frame.width, frame.height);
@@ -631,6 +802,7 @@ impl ScreenCapture for KwinWindowCapture {
             return Ok(());
         }
         self.pending = None;
+        self.stop_menus().await;
         self.pipewire.stop().await
     }
 
@@ -647,6 +819,10 @@ impl ScreenCapture for KwinWindowCapture {
     }
 
     fn set_dmabuf_passthrough(&mut self, enabled: bool) {
+        self.passthrough = Some(enabled);
+        if let Some(capture) = self.menus.capture.as_mut() {
+            capture.set_dmabuf_passthrough(enabled);
+        }
         self.pipewire.set_dmabuf_passthrough(enabled)
     }
 

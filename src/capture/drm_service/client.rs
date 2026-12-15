@@ -324,6 +324,7 @@ pub fn captured_frame(
             size,
             width,
             height,
+            origin: (0, 0),
             fourcc: frame.fourcc,
             aux_planes,
         },

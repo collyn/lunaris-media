@@ -460,7 +460,10 @@ pub fn set_capture_region_for(display_id: &str, target: ScreenRegion) {
 
 #[cfg(target_os = "linux")]
 fn set_mapping(display_id: Option<&str>, target: ScreenRegion, outputs: Vec<ScreenRegion>) {
-    let desktop = outputs.into_iter().fold(target, |acc, r| acc.union(r));
+    // The screens' (a window reaching past their edge does not make the
+    // desktop larger: the pointer cannot go there); the streamed region when
+    // no screen is known.
+    let desktop = outputs.into_iter().reduce(|acc, r| acc.union(r)).unwrap_or(target);
     log::info!(
         "Input mapping{}: streamed region {:?} within desktop {:?}",
         display_id.map(|d| format!(" of {}", d)).unwrap_or_default(),
@@ -493,15 +496,28 @@ fn mapping_for(display: Option<&str>) -> Option<(ScreenRegion, ScreenRegion)> {
 /// XWayland or X11) is the generic fallback.
 #[cfg(target_os = "linux")]
 fn desktop_layout() -> Vec<ScreenRegion> {
-    // kscreen-doctor is KDE's on Wayland; under X11 (another desktop's
-    // session) it can wait for a KScreen that never answers: xrandr.
+    // kscreen-doctor is KDE's on Wayland; in another desktop's session (X11,
+    // GNOME) it can wait for a KScreen that never answers. GNOME's screens
+    // are Mutter's (DisplayConfig); otherwise xrandr.
     let wayland = std::env::var("WAYLAND_DISPLAY").is_ok_and(|w| !w.is_empty());
-    if let Some(regions) = wayland.then(kscreen_layout).flatten() {
-        if !regions.is_empty() {
-            return regions;
-        }
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_ascii_uppercase();
+    let regions = if !wayland {
+        None
+    } else if desktop.split(':').any(|d| d == "KDE") {
+        kscreen_layout()
+    } else if desktop.split(':').any(|d| d == "GNOME") {
+        crate::capture::linux_gnome::monitors().map(|m| {
+            m.into_iter()
+                .map(|(x, y, w, h)| ScreenRegion { x, y, width: w as i32, height: h as i32 })
+                .collect()
+        })
+    } else {
+        None
+    };
+    match regions {
+        Some(r) if !r.is_empty() => r,
+        _ => xrandr_monitors(),
     }
-    xrandr_monitors()
 }
 
 #[cfg(target_os = "linux")]

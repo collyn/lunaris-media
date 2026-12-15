@@ -67,6 +67,11 @@ pub enum GpuBuffer {
         width: u32,
         /// Image height in pixels.
         height: u32,
+        /// Where the picture starts in the buffer (pixels from its top
+        /// left): a producer drew it into a larger buffer (Mutter's window
+        /// streams). The picture is `width`x`height` from there; (0, 0)
+        /// when it is the whole buffer.
+        origin: (u32, u32),
         /// DRM fourcc pixel format code.
         fourcc: u32,
         /// Further planes of the same buffer object (same `fd`), e.g. the

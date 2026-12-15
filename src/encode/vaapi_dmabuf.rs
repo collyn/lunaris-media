@@ -284,8 +284,20 @@ pub struct DmabufFrame {
     pub size: usize,
     pub width: u32,
     pub height: u32,
+    /// Where the picture starts in the buffer (pixels); `width`x`height`
+    /// from there.
+    pub origin: (u32, u32),
     pub drm_format: u32,
     pub aux_planes: crate::capture::gpu_buffer::DmaBufAuxPlanes,
+}
+
+impl DmabufFrame {
+    /// The same picture with its origin moved into the offset (for paths
+    /// that read a buffer from its start: linear buffers).
+    pub fn folded(&self) -> DmabufFrame {
+        let (x, y) = self.origin;
+        DmabufFrame { offset: self.offset + y * self.stride + x * 4, origin: (0, 0), ..*self }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -536,8 +548,13 @@ impl VaapiDmabufConverter {
     /// Blocks until the GPU finished reading the source, so the capture side
     /// may recycle its buffer as soon as this returns.
     pub fn convert(&mut self, frame: &DmabufFrame, dst: u32) -> Result<(), MediaError> {
-        let src = self.import(frame)?;
-        self.convert_surface(src, frame.width, frame.height, dst)
+        // The buffer is imported up to the picture's far corner; the VPP
+        // reads the picture's region of it (a driver need not honour an
+        // offset into a buffer: Intel's iHD does not, for RGB).
+        let (x, y) = frame.origin;
+        let whole = DmabufFrame { width: x + frame.width, height: y + frame.height, origin: (0, 0), ..*frame };
+        let src = self.import(&whole)?;
+        self.convert_surface(src, (x, y, frame.width, frame.height), dst)
     }
 
     /// A `width`×`height` RGB surface of the driver's own layout, exported
@@ -654,7 +671,7 @@ impl VaapiDmabufConverter {
             Some(s) => (s.surface, s.planes.width, s.planes.height),
             None => return Err(MediaError::EncodeError("no staging surface".into())),
         };
-        self.convert_surface(src, w, h, dst)
+        self.convert_surface(src, (0, 0, w, h), dst)
     }
 
     fn free_staging(&mut self, staging: Staging) {
@@ -675,13 +692,12 @@ impl VaapiDmabufConverter {
     fn convert_surface(
         &mut self,
         src: VASurfaceID,
-        width: u32,
-        height: u32,
+        (x, y, width, height): (u32, u32, u32, u32),
         dst: u32,
     ) -> Result<(), MediaError> {
         let src_rect = VARectangle {
-            x: 0,
-            y: 0,
+            x: x.min(i16::MAX as u32) as i16,
+            y: y.min(i16::MAX as u32) as i16,
             width: width.min(u16::MAX as u32) as u16,
             height: height.min(u16::MAX as u32) as u16,
         };

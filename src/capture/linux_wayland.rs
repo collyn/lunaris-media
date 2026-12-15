@@ -82,6 +82,11 @@ pub struct PipeWireCapture {
     fps: u32,
     /// Forward DMA-BUFs untouched (zero-copy) instead of reading them back.
     passthrough: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The producer draws the picture into a larger buffer and names its
+    /// region (`SPA_META_VideoCrop`; Mutter's window streams): DMA-BUFs are
+    /// asked for in the linear layout only, so the region is cut out of
+    /// them without a copy. See `set_cropped`.
+    cropped: Option<FramePart>,
     /// Fixed emission schedule: when `next_frame` may return next (advances
     /// by exactly one interval per frame, so timer rounding never drifts).
     next_due: Option<tokio::time::Instant>,
@@ -113,12 +118,22 @@ impl PipeWireCapture {
             passthrough: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
                 pipewire_zero_copy_enabled(),
             )),
+            cropped: None,
             next_due: None,
         })
     }
 }
 
 impl PipeWireCapture {
+    /// The producer places the picture in a larger buffer and names its
+    /// region (Mutter's window streams). `part` says which part of a region
+    /// of a size is the picture to send (a window without its shadow); it
+    /// is asked again when the region's size changes, and None (not known
+    /// yet) holds the frame back.
+    pub(crate) fn set_cropped(&mut self, part: Option<FramePart>) {
+        self.cropped = part;
+    }
+
     /// Receives the pictures of PipeWire node `node_id` (of the session's
     /// PipeWire daemon) on a thread of their own; `on_stop` runs on that
     /// thread once they stop (the portal session or the compositor's stream
@@ -135,12 +150,13 @@ impl PipeWireCapture {
         let config = config.clone();
         self.fps = config.fps.max(1);
         let passthrough = self.passthrough.clone();
+        let cropped = self.cropped.clone();
 
         let pw_thread = std::thread::Builder::new()
             .name("lunaris-pw".into())
             .spawn(move || {
                 if let Err(e) =
-                    run_pipewire_loop(node_id, frame_tx, pw_receiver, config, passthrough)
+                    run_pipewire_loop(node_id, frame_tx, pw_receiver, config, passthrough, cropped)
                 {
                     log::error!("PipeWire loop error: {:?}", e);
                 }
@@ -724,6 +740,25 @@ mod pods {
         Ok(data)
     }
 
+    /// `ParamMeta` requesting `SPA_META_VideoCrop`: the picture's region in
+    /// the buffer.
+    pub fn crop_meta() -> Result<Vec<u8>, String> {
+        let mut data = Vec::with_capacity(64);
+        unsafe {
+            let mut b = Builder::new(&mut data);
+            let mut obj = MaybeUninit::uninit();
+            b.push_object(&mut obj, spa::SPA_TYPE_OBJECT_ParamMeta, spa::SPA_PARAM_Meta)
+                .map_err(err("push Meta"))?;
+            b.add_prop(spa::SPA_PARAM_META_type, 0).map_err(err("meta type"))?;
+            b.add_id(Id(spa::SPA_META_VideoCrop)).map_err(err("meta type"))?;
+            b.add_prop(spa::SPA_PARAM_META_size, 0).map_err(err("meta size"))?;
+            b.add_int(std::mem::size_of::<spa::spa_meta_region>() as i32)
+                .map_err(err("meta size"))?;
+            b.pop(&mut *obj.as_mut_ptr());
+        }
+        Ok(data)
+    }
+
     /// View a built POD buffer as a `Pod`. The returned reference borrows `data`.
     pub fn as_pod(data: &[u8]) -> &pipewire::spa::pod::Pod {
         unsafe { pipewire::spa::pod::Pod::from_raw(data.as_ptr() as *const spa::spa_pod) }
@@ -743,6 +778,7 @@ fn run_pipewire_loop(
     pw_receiver: pipewire::channel::Receiver<()>,
     config: StreamConfig,
     passthrough: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    cropped: Option<FramePart>,
 ) -> Result<(), MediaError> {
     use pipewire::main_loop::MainLoopRc;
     use pipewire::spa::sys as spa;
@@ -794,6 +830,15 @@ fn run_pipewire_loop(
     // Legacy readback path (zero-copy disabled), created lazily.
     let egl_importer: Rc<RefCell<Option<super::egl_import::EglImporter>>> =
         Rc::new(RefCell::new(None));
+
+    // The part of the crop region last asked for (`cropped`): for which
+    // region size, how many frames waited for it, and when it was asked.
+    // Asked again every 300 ms: the region can keep its size while the
+    // window in it changes (a window covering the screen, its shadow cut
+    // at every edge: the region is the whole buffer, maximised or not).
+    type KnownPart = (Option<((u32, u32), Option<(u32, u32, u32, u32)>)>, u32, Option<std::time::Instant>);
+    let part_proc: Rc<RefCell<KnownPart>> = Rc::new(RefCell::new((None, 0, None)));
+    let linear_only = cropped.is_some();
 
     let negotiated_pc = negotiated.clone();
     let negotiated_proc = negotiated.clone();
@@ -875,14 +920,17 @@ fn run_pipewire_loop(
             } else {
                 (1 << spa::SPA_DATA_MemFd) | (1 << spa::SPA_DATA_MemPtr)
             };
-            match (pods::buffers(data_types), pods::cursor_meta()) {
-                (Ok(buffers), Ok(meta)) => {
-                    let mut params = [pods::as_pod(&buffers), pods::as_pod(&meta)];
+            match (pods::buffers(data_types), pods::cursor_meta(), pods::crop_meta()) {
+                (Ok(buffers), Ok(meta), Ok(crop)) => {
+                    let mut params =
+                        [pods::as_pod(&buffers), pods::as_pod(&meta), pods::as_pod(&crop)];
                     if let Err(e) = stream.update_params(&mut params) {
                         log::warn!("PipeWire: update_params failed: {}", e);
                     }
                 }
-                (Err(e), _) | (_, Err(e)) => log::warn!("PipeWire: building params: {}", e),
+                (Err(e), ..) | (_, Err(e), _) | (.., Err(e)) => {
+                    log::warn!("PipeWire: building params: {}", e)
+                }
             }
         })
         .process(move |stream, tx| {
@@ -934,8 +982,47 @@ fn run_pipewire_loop(
                 return;
             }
 
-            let width = neg.width;
-            let height = neg.height;
+            // The picture's region of the buffer, when it is not all of it.
+            let mut crop = extract_crop(spa_buf).and_then(|c| crop_rect(c, neg.width, neg.height));
+            // A window's frame is cut out of all of the buffer too (a window
+            // whose shadow reaches past each screen edge, maximised: no crop
+            // region, or the whole buffer).
+            let region = if cropped.is_some() { Some(crop.unwrap_or((0, 0, neg.width, neg.height))) } else { crop };
+            if let (Some(c), Some(part)) = (region, &cropped) {
+                let mut known = part_proc.borrow_mut();
+                let fresh = known.2.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(300));
+                let inner = match *known {
+                    (Some((size, inner)), ..) if size == (c.2, c.3) && fresh => inner,
+                    (Some((size, inner)), ..) if size == (c.2, c.3) => {
+                        // Asked again; while it is not known (a window
+                        // changing), the last part stays.
+                        let now = part((c.2, c.3)).or(inner);
+                        *known = (Some(((c.2, c.3), now)), 0, Some(std::time::Instant::now()));
+                        now
+                    }
+                    (_, misses, _) => match part((c.2, c.3)) {
+                        Some(inner) => {
+                            *known = (Some(((c.2, c.3), Some(inner))), 0, Some(std::time::Instant::now()));
+                            Some(inner)
+                        }
+                        // Not known yet (the window was just resized):
+                        // the frame waits, for a while.
+                        None if misses < 10 => {
+                            known.1 = misses + 1;
+                            requeue(raw_buf);
+                            return;
+                        }
+                        None => {
+                            *known = (Some(((c.2, c.3), None)), 0, Some(std::time::Instant::now()));
+                            None
+                        }
+                    },
+                };
+                if let Some((x, y, w, h)) = inner {
+                    crop = Some((c.0 + x, c.1 + y, w, h));
+                }
+            }
+            let (width, height) = crop.map_or((neg.width, neg.height), |c| (c.2, c.3));
 
             if spa_data.type_ == spa::SPA_DATA_DmaBuf {
                 if spa_ref.n_datas > 1 {
@@ -949,7 +1036,13 @@ fn run_pipewire_loop(
                     return;
                 }
 
-                if passthrough.load(std::sync::atomic::Ordering::Relaxed) {
+                // The region goes to the encoder as the picture's origin in
+                // the buffer (its GPU colour conversion reads only that part;
+                // where it copies, a linear buffer's start is moved); a tiled
+                // buffer with a region is read back and cut.
+                let linear = neg.modifier == DRM_FORMAT_MOD_LINEAR;
+                if passthrough.load(std::sync::atomic::Ordering::Relaxed) && (crop.is_none() || linear) {
+                    let origin = crop.map_or((0, 0), |c| (c.0, c.1));
                     let fd = unsafe { libc::fcntl(spa_data.fd as i32, libc::F_DUPFD_CLOEXEC, 0) };
                     if fd < 0 {
                         log::warn!("PipeWire: dup DMA-BUF fd failed: {}", std::io::Error::last_os_error());
@@ -960,6 +1053,7 @@ fn run_pipewire_loop(
                         buffer: GpuBuffer::DmaBuf {
                             fd,
                             offset: chunk.offset,
+                            origin,
                             stride: chunk.stride as u32,
                             modifier: neg.modifier,
                             size: spa_data.maxsize as usize,
@@ -1003,14 +1097,18 @@ fn run_pipewire_loop(
                 if let Some(importer) = egl_ref.as_mut() {
                     match importer.import_dmabuf(
                         spa_data.fd as i32,
-                        width,
-                        height,
+                        neg.width,
+                        neg.height,
                         chunk.stride as u32,
                         neg.drm_format,
                         chunk.offset,
                         neg.modifier,
                     ) {
                         Ok(bgra) => {
+                            let bgra = match crop {
+                                Some(c) => crop_bgra(&bgra, neg.width * 4, c),
+                                None => bgra,
+                            };
                             let _ = tx.try_send(CapturedFrame {
                                 buffer: GpuBuffer::CpuBuffer {
                                     data: bgra,
@@ -1039,13 +1137,13 @@ fn run_pipewire_loop(
             let size = chunk.size as usize;
             // The chunk must hold the whole picture the encoder will read
             // (stride x height); a short or negative-stride chunk is dropped.
-            let Some(stride) = shm_frame_stride(chunk.size, chunk.stride, width, height) else {
+            let Some(stride) = shm_frame_stride(chunk.size, chunk.stride, neg.width, neg.height) else {
                 log::warn!(
                     "PipeWire: buffer of {} bytes (stride {}) cannot hold {}x{}; dropping frame",
                     chunk.size,
                     chunk.stride,
-                    width,
-                    height
+                    neg.width,
+                    neg.height
                 );
                 requeue(raw_buf);
                 return;
@@ -1092,6 +1190,10 @@ fn run_pipewire_loop(
             };
 
             if let Some(data) = data {
+                let (data, stride) = match crop {
+                    Some(c) => (crop_bgra(&data, stride, c), width * 4),
+                    None => (data, stride),
+                };
                 let _ = tx.try_send(CapturedFrame {
                     buffer: GpuBuffer::CpuBuffer {
                         data,
@@ -1119,6 +1221,14 @@ fn run_pipewire_loop(
         if f.modifiers.is_empty() {
             continue;
         }
+        let linear = [DRM_FORMAT_MOD_LINEAR];
+        let modifiers: &[u64] = if !linear_only {
+            &f.modifiers
+        } else if f.modifiers.contains(&DRM_FORMAT_MOD_LINEAR) {
+            &linear
+        } else {
+            continue;
+        };
         let Some(spa_format) = super::dmabuf_caps::drm_to_spa_format(f.drm_format) else {
             continue;
         };
@@ -1127,7 +1237,7 @@ fn run_pipewire_loop(
             config.width,
             config.height,
             config.fps,
-            &f.modifiers,
+            modifiers,
         ) {
             Ok(p) => format_pods.push(p),
             Err(e) => log::warn!("PipeWire: building DMA-BUF format pod: {}", e),
@@ -1170,6 +1280,62 @@ fn run_pipewire_loop(
 ///
 /// Returns `Some(FrameCursorMeta)` when the compositor provided `SPA_META_Cursor`
 /// data in the buffer. Returns `None` if the metadata is absent or invalid.
+const DRM_FORMAT_MOD_LINEAR: u64 = 0;
+
+/// Given the size of a crop region, the part of it to send (x, y, width,
+/// height within it), or None when not known yet.
+pub(crate) type FramePart =
+    std::sync::Arc<dyn Fn((u32, u32)) -> Option<(u32, u32, u32, u32)> + Send + Sync>;
+
+/// The region `SPA_META_VideoCrop` names in a buffer, if there is one.
+fn extract_crop(spa_buf: *mut pipewire::spa::sys::spa_buffer) -> Option<(i32, i32, u32, u32)> {
+    use pipewire::spa::sys as spa;
+    // SAFETY: `spa_buf` is the buffer PipeWire just handed out; the meta's
+    // data is checked to hold a region before it is read.
+    unsafe {
+        let meta = spa::spa_buffer_find_meta(spa_buf, spa::SPA_META_VideoCrop);
+        if meta.is_null()
+            || (*meta).data.is_null()
+            || ((*meta).size as usize) < std::mem::size_of::<spa::spa_meta_region>()
+        {
+            return None;
+        }
+        let r = &(*((*meta).data as *const spa::spa_meta_region)).region;
+        Some((r.position.x, r.position.y, r.size.width, r.size.height))
+    }
+}
+
+/// The part of a `width`x`height` buffer a crop region names: None when it
+/// is all of it, empty, or outside it (the whole buffer is used then).
+fn crop_rect(
+    (x, y, w, h): (i32, i32, u32, u32),
+    width: u32,
+    height: u32,
+) -> Option<(u32, u32, u32, u32)> {
+    let (x, y) = (u32::try_from(x).ok()?, u32::try_from(y).ok()?);
+    if x >= width || y >= height {
+        return None;
+    }
+    let (w, h) = (w.min(width - x), h.min(height - y));
+    if w == 0 || h == 0 || (x, y, w, h) == (0, 0, width, height) {
+        return None;
+    }
+    Some((x, y, w, h))
+}
+
+/// A region of a BGRA picture, rows packed.
+fn crop_bgra(data: &[u8], stride: u32, (x, y, w, h): (u32, u32, u32, u32)) -> Vec<u8> {
+    let mut out = Vec::with_capacity((w * h * 4) as usize);
+    for row in y..y + h {
+        let start = (row * stride + x * 4) as usize;
+        match data.get(start..start + (w * 4) as usize) {
+            Some(line) => out.extend_from_slice(line),
+            None => out.resize(out.len() + (w * 4) as usize, 0),
+        }
+    }
+    out
+}
+
 fn extract_cursor_meta(spa_buf: *mut pipewire::spa::sys::spa_buffer) -> Option<FrameCursorMeta> {
     if spa_buf.is_null() {
         return None;
@@ -1376,6 +1542,32 @@ fn convert_cursor_bitmap_to_rgba(
     }
 
     Some(rgba)
+}
+
+#[cfg(test)]
+mod crop_tests {
+    use super::{crop_bgra, crop_rect};
+
+    #[test]
+    fn the_named_region_is_kept() {
+        assert_eq!(crop_rect((640, 356, 640, 400), 1920, 1080), Some((640, 356, 640, 400)));
+        // All of it, nothing, outside it: the whole buffer.
+        assert_eq!(crop_rect((0, 0, 1920, 1080), 1920, 1080), None);
+        assert_eq!(crop_rect((10, 10, 0, 5), 1920, 1080), None);
+        assert_eq!(crop_rect((-4, 0, 100, 100), 1920, 1080), None);
+        assert_eq!(crop_rect((1920, 0, 10, 10), 1920, 1080), None);
+        // Beyond the edge: cut at it.
+        assert_eq!(crop_rect((1800, 1000, 400, 400), 1920, 1080), Some((1800, 1000, 120, 80)));
+    }
+
+    #[test]
+    fn a_region_is_cut_out_row_by_row() {
+        // 4x3 picture, each pixel's first byte its index.
+        let data: Vec<u8> = (0..12u8).flat_map(|i| [i, 0, 0, 255]).collect();
+        let out = crop_bgra(&data, 16, (1, 1, 2, 2));
+        let firsts: Vec<u8> = out.chunks(4).map(|p| p[0]).collect();
+        assert_eq!(firsts, vec![5, 6, 9, 10]);
+    }
 }
 
 #[cfg(test)]

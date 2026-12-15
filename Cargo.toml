@@ -28,6 +28,12 @@ libloading = "0.9"
 # capture/linux_kwin.rs: KDE Plasma's windows and one window's stream.
 wayland-client = "0.31"
 wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+# capture/linux_gnome.rs: GNOME's windows (the agent's GNOME Shell extension)
+# and Mutter's ScreenCast, on the session bus (zbus as ashpd has it).
+zbus = { version = "6", default-features = false, features = ["tokio"] }
+futures-util = "0.3"
+serde = "1"
+serde_json = "1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # FFmpeg raw FFI for hardware contexts

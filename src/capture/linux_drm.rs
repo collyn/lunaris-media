@@ -585,6 +585,7 @@ impl DrmCapture {
                 size: buffer_size,
                 width: fb2.width,
                 height: fb2.height,
+                origin: (0, 0),
                 fourcc: fb2.pixel_format,
                 aux_planes: crate::capture::gpu_buffer::DmaBufAuxPlanes::NONE,
             },

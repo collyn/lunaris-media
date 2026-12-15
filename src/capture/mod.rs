@@ -37,6 +37,8 @@ pub mod linux_kwin;
 #[cfg(target_os = "linux")]
 pub mod linux_windows;
 #[cfg(target_os = "linux")]
+pub mod linux_gnome;
+#[cfg(target_os = "linux")]
 pub mod linux_x11win;
 #[cfg(target_os = "linux")]
 pub mod linux_x11;
@@ -465,9 +467,16 @@ fn with_login_screen(capture: Box<dyn ScreenCapture>) -> Box<dyn ScreenCapture> 
 pub fn create_capture_for(display_id: &str) -> Result<Box<dyn ScreenCapture>, MediaError> {
     #[cfg(target_os = "linux")]
     if linux_kwin::parse_window_id(display_id).is_some() {
-        if linux_windows::desktop() == Some(linux_windows::Desktop::X11) {
-            log::info!("Using the X11 composite picture of {display_id}");
-            return Ok(Box::new(linux_x11win::X11WindowCapture::new()?));
+        match linux_windows::desktop() {
+            Some(linux_windows::Desktop::X11) => {
+                log::info!("Using the X11 composite picture of {display_id}");
+                return Ok(Box::new(linux_x11win::X11WindowCapture::new()?));
+            }
+            Some(linux_windows::Desktop::Gnome) => {
+                log::info!("Using Mutter's stream of {display_id}");
+                return Ok(Box::new(linux_kwin::KwinWindowCapture::of(linux_kwin::Compositor::Gnome)?));
+            }
+            _ => {}
         }
         log::info!("Using KWin's stream of {display_id}");
         return Ok(Box::new(linux_kwin::KwinWindowCapture::new()?));

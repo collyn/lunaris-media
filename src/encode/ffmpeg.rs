@@ -4167,6 +4167,7 @@ impl FfmpegEncoder {
             size,
             width,
             height,
+            origin,
             fourcc,
             aux_planes,
         } = buffer
@@ -4183,6 +4184,7 @@ impl FfmpegEncoder {
             size: *size,
             width: *width,
             height: *height,
+            origin: *origin,
             drm_format: *fourcc,
             aux_planes: *aux_planes,
         };
@@ -4224,7 +4226,7 @@ impl FfmpegEncoder {
             && self.dmabuf_zero_copy_failed
             && !self.dmabuf_gpu_copy_failed
         {
-            match self.vaapi_copy_dmabuf(&frame) {
+            match self.vaapi_copy_dmabuf(&frame.folded()) {
                 Ok(()) => return self.submit_frame(self.frame, pts_us),
                 Err(e) => {
                     log::warn!(
@@ -4239,6 +4241,7 @@ impl FfmpegEncoder {
         }
 
         // Fallback: GPU → CPU readback, then the regular upload path.
+        let frame = frame.folded();
         if self.dmabuf_readback.is_none() {
             self.dmabuf_readback = Some(crate::capture::egl_import::EglImporter::new()?);
             log::info!("DMA-BUF readback via EGL enabled for {:?} encoder", hw_type);
