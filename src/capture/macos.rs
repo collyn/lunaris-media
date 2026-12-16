@@ -588,6 +588,24 @@ impl ScreenCaptureKitCapture {
         wait_completion(|done| unsafe { stream.updateConfiguration_completionHandler(config, Some(done)) })
     }
 
+    /// Streams only `rect` (points, in the filter's content; none: all of
+    /// it) at `width`x`height`.
+    fn set_source(&mut self, rect: Option<(f64, f64, f64, f64)>, width: u32, height: u32) -> Result<(), MediaError> {
+        let (Some(stream), Some(config)) = (self.stream.as_ref(), self.config.as_ref()) else {
+            return Err(MediaError::CaptureNotStarted);
+        };
+        let (x, y, w, h) = rect.unwrap_or_default();
+        unsafe {
+            config.setWidth(width as usize);
+            config.setHeight(height as usize);
+            config.setSourceRect(objc2_core_foundation::CGRect::new(
+                objc2_core_foundation::CGPoint::new(x, y),
+                objc2_core_foundation::CGSize::new(w, h),
+            ));
+        }
+        wait_completion(|done| unsafe { stream.updateConfiguration_completionHandler(config, Some(done)) })
+    }
+
     /// The first picture: a still window (or one on another Space) may
     /// send none until something in it changes. As OpenUU does: no picture
     /// 140, 450 or 900 ms after the start, a screenshot of the same filter
@@ -760,6 +778,11 @@ pub struct MacWindowCapture {
     region_at: Option<Instant>,
     /// A picture was sent (a minimised window sends none: the last stays).
     pictured: bool,
+    /// Points cut off the top: a window in its own full screen is often
+    /// pictured with its hidden title bar above the screen (1080 + 44
+    /// points on a 1080 screen), black in the viewer and the rest pushed
+    /// down; only what is on the screen is streamed.
+    cut_top: f64,
 }
 
 /// A window stream's settings.
@@ -795,6 +818,7 @@ impl MacWindowCapture {
             region: None,
             region_at: None,
             pictured: false,
+            cut_top: 0.0,
         })
     }
 
@@ -827,6 +851,44 @@ impl MacWindowCapture {
             &self.display_id,
             crate::input::ScreenRegion { x: region.0, y: region.1, width: region.2 as i32, height: region.3 as i32 },
         );
+    }
+
+    /// A window in its own full screen pictured taller than its frame (its
+    /// hidden title bar above the screen): only its frame is streamed, the
+    /// bottom of the picture. Back when the strip goes (what is cut comes
+    /// out shorter than the frame) or the window leaves full screen.
+    /// `Some`: what next_frame returns.
+    fn follow_full_screen(&mut self) -> Result<Option<Result<CapturedFrame, MediaError>>, MediaError> {
+        let Some(content) = self.content_size() else { return Ok(None) };
+        let scale = self.scale.max(1.0);
+        let content_h = content.1 as f64 / scale;
+        let full = super::macos_windows::window(self.handle)
+            .filter(|w| w.state & super::macos_windows::state::FULLSCREEN != 0)
+            .map(|w| (w.geometry.2 as f64, w.geometry.3 as f64));
+        let pixels = |w: f64, h: f64| (even((w * scale).round() as u32), even((h * scale).round() as u32));
+        let cut = match (full, self.cut_top > 0.0) {
+            (Some((w, h)), false) if content_h > h + 2.0 => Some((content_h - h, w, h)),
+            (Some((w, h)), true) if content_h < h - 2.0 => Some((0.0, w, h)),
+            (None, true) => {
+                // Out of full screen: all of the window again; its new size
+                // follows as any other.
+                let size = self.size.unwrap_or(content);
+                self.sck.set_source(None, size.0, size.1)?;
+                self.cut_top = 0.0;
+                return Ok(Some(Ok(empty_frame())));
+            }
+            _ => None,
+        };
+        let Some((top, w, h)) = cut else { return Ok(None) };
+        let size = pixels(w, h);
+        log::info!("Window {}: full screen, {} points cut off the top ({}x{})", self.handle, top.round(), size.0, size.1);
+        self.sck.set_source((top > 0.0).then_some((0.0, top, w, h)), size.0, size.1)?;
+        self.cut_top = top;
+        self.size = Some(size);
+        self.wanted = None;
+        self.reinit = true;
+        self.map_input(true);
+        Ok(Some(Err(MediaError::CaptureReinit)))
     }
 
     /// The size the latest picture's content asks for: its content rect
@@ -918,6 +980,7 @@ impl ScreenCapture for MacWindowCapture {
             )
         }?;
         self.pictured = false;
+        self.cut_top = 0.0;
         // As a display's stream: the screen asleep draws no window.
         self.sck.awake = DisplayAwake::hold();
         self.handle = handle;
@@ -955,6 +1018,9 @@ impl ScreenCapture for MacWindowCapture {
             Err(e) => return Err(e),
         };
         self.pictured = true;
+        if let Some(reinit) = self.follow_full_screen()? {
+            return reinit;
+        }
         // Its content asks for another size (the window resized, a sheet
         // larger than it): once that holds, the stream takes it.
         if let (Some(size), Some(content)) = (self.size, self.content_size()) {
