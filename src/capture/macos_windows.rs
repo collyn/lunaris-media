@@ -365,7 +365,7 @@ fn list_now() -> Vec<DesktopWindow> {
             if w.bool("AXFullScreen").unwrap_or(false) {
                 st |= state::FULLSCREEN;
             }
-            if zoomed(frame) {
+            if zoomed(frame) || zoomed_to_viewer(id as isize, frame) {
                 st |= state::MAXIMIZED;
             }
             let client = if subrole == "AXStandardWindow" && frame.3 > TITLE_BAR {
@@ -527,6 +527,54 @@ pub(crate) fn covers(area: (i32, i32, u32, u32), frame: (i32, i32, u32, u32)) ->
 /// viewer's window is restored).
 static BEFORE_ZOOM: Mutex<Vec<(isize, (i32, i32, u32, u32))>> = Mutex::new(Vec::new());
 
+/// Windows zoomed to their viewer's maximised window (`zoom_to`), and the
+/// frame given: maximised while they keep it.
+static ZOOMED_TO: Mutex<Vec<(isize, (i32, i32, u32, u32))>> = Mutex::new(Vec::new());
+
+fn zoomed_to_viewer(handle: isize, frame: (i32, i32, u32, u32)) -> bool {
+    ZOOMED_TO.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(h, f)| *h == handle && covers(*f, frame))
+}
+
+/// The frame of a window zoomed to a viewer's maximised window of
+/// `width`x`height` (points): at the top left of the usable `area`, that
+/// size, over the Dock if it has to be, never past the `screen`'s edges (the
+/// menu bar is kept).
+fn zoom_frame(area: (i32, i32, u32, u32), screen: (i32, i32, u32, u32), width: u32, height: u32) -> (i32, i32, u32, u32) {
+    let right = screen.0 + screen.2 as i32;
+    let bottom = screen.1 + screen.3 as i32;
+    let x = if width > area.2 { screen.0.max(right - width as i32) } else { area.0 };
+    (x, area.1, width.min((right - x).max(0) as u32), height.min((bottom - area.1).max(0) as u32))
+}
+
+/// Zooms window `handle` to its viewer's maximised window: the size of that
+/// window (`width`x`height`, points: one a stream pixel), so the picture
+/// fills it, not its screen's usable area (a viewer's screen is often
+/// taller: the Dock's height was left as bars).
+pub fn zoom_to(handle: isize, width: u32, height: u32) {
+    let Some((w, _)) = ax_window(handle) else { return };
+    let Some(frame) = w.frame() else { return };
+    let Some(area) = usable_area_of(frame) else { return };
+    let inside = |s: &(i32, i32, u32, u32)| area.0 >= s.0 && area.1 >= s.1 && area.0 < s.0 + s.2 as i32 && area.1 < s.1 + s.3 as i32;
+    let Some(screen) = screens().into_iter().find(inside) else { return };
+    let target = zoom_frame(area, screen, width, height);
+    if covers(target, frame) {
+        return;
+    }
+    {
+        let mut before = BEFORE_ZOOM.lock().unwrap_or_else(|e| e.into_inner());
+        if !before.iter().any(|(h, _)| *h == handle) {
+            before.push((handle, frame));
+        }
+    }
+    {
+        let mut zoomed = ZOOMED_TO.lock().unwrap_or_else(|e| e.into_inner());
+        zoomed.retain(|(h, _)| *h != handle);
+        zoomed.push((handle, target));
+    }
+    set_frame(&w, handle, target);
+    changed();
+}
+
 pub fn set_state(handle: isize, flags: u32, on: bool) {
     let Some((w, app)) = ax_window(handle) else { return };
     if flags & state::MINIMIZED != 0 {
@@ -549,9 +597,12 @@ pub fn set_state(handle: isize, flags: u32, on: bool) {
                 before.push((handle, frame));
                 set_frame(&w, handle, area);
             }
-        } else if let Some(i) = before.iter().position(|(h, _)| *h == handle) {
-            let (_, old) = before.remove(i);
-            set_frame(&w, handle, old);
+        } else {
+            ZOOMED_TO.lock().unwrap_or_else(|e| e.into_inner()).retain(|(h, _)| *h != handle);
+            if let Some(i) = before.iter().position(|(h, _)| *h == handle) {
+                let (_, old) = before.remove(i);
+                set_frame(&w, handle, old);
+            }
         }
     }
     changed();
@@ -681,6 +732,21 @@ mod tests {
         assert_eq!(parse_window_id("window:-1"), Some(-1));
         assert_eq!(parse_window_id("273"), None, "a display's id");
         assert_eq!(parse_window_id("screen:0"), None);
+    }
+
+    #[test]
+    fn a_window_zoomed_to_a_taller_viewer_goes_over_the_dock() {
+        // 1920x1080, menu bar 25, Dock 62: the viewer's maximised window is
+        // 1920x1036 (a KDE panel of 44).
+        let screen = (0, 0, 1920, 1080);
+        let area = (0, 25, 1920, 993);
+        assert_eq!(zoom_frame(area, screen, 1920, 1036), (0, 25, 1920, 1036));
+        assert_eq!(zoom_frame(area, screen, 1920, 1200), (0, 25, 1920, 1055), "never past the screen");
+        assert_eq!(zoom_frame(area, screen, 1366, 728), (0, 25, 1366, 728), "a smaller viewer: its size");
+        // A Dock on the left: the usable area starts after it.
+        assert_eq!(zoom_frame((80, 25, 1840, 1055), screen, 1920, 1000), (0, 25, 1920, 1000));
+        // A second screen to the right.
+        assert_eq!(zoom_frame((1920, 25, 2560, 1415), (1920, 0, 2560, 1440), 1920, 1036), (1920, 25, 1920, 1036));
     }
 
     #[test]
