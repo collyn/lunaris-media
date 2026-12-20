@@ -298,6 +298,53 @@ impl crate::capture::drm_service::producer::InputSink for LoginScreenInput {
     }
 }
 
+/// How many of the desktop's pixels one stream pixel is, per display id
+/// (the id its pipeline runs on, as given to `InputInjector::set_display`).
+///
+/// A locked pointer's moves come in the stream's pixels. A stream smaller
+/// than what is captured (an X11 or Windows screen of 1920x1080 streamed at
+/// the 1280x720 a viewer asked for) moved the desktop's pointer by as many
+/// of its own pixels: two thirds of the way, and the pointer the viewer
+/// draws and the host's drifted apart (2026-12-20). macOS streams the
+/// source's own size and is left out.
+static RELATIVE_SCALES: std::sync::Mutex<Vec<(String, (f64, f64))>> = std::sync::Mutex::new(Vec::new());
+/// What scaled moves left over (less than a pixel), carried to the next one.
+static RELATIVE_LEFT: std::sync::Mutex<(f64, f64)> = std::sync::Mutex::new((0.0, 0.0));
+
+/// The pipeline of `display_id` captures `source` pixels and streams them
+/// at `stream`; `None` when it ends.
+pub fn set_relative_scale(display_id: &str, sizes: Option<((u32, u32), (u32, u32))>) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let Ok(mut scales) = RELATIVE_SCALES.lock() else { return };
+    scales.retain(|(id, _)| id != display_id);
+    if let Some(((sw, sh), (tw, th))) = sizes {
+        if sw > 0 && sh > 0 && tw > 0 && th > 0 && (sw, sh) != (tw, th) {
+            scales.push((display_id.to_string(), (sw as f64 / tw as f64, sh as f64 / th as f64)));
+        }
+    }
+}
+
+/// A relative move in stream pixels as the desktop's pixels of `display`
+/// (or of the only stream running), the part of a pixel left over kept for
+/// the next move.
+pub fn scale_relative(display: Option<&str>, dx: i32, dy: i32) -> (i32, i32) {
+    let scale = RELATIVE_SCALES.lock().ok().and_then(|scales| {
+        display
+            .and_then(|d| scales.iter().find(|(id, _)| id == d))
+            .or_else(|| (scales.len() == 1).then(|| &scales[0]))
+            .map(|(_, s)| *s)
+    });
+    let Some((fx, fy)) = scale else { return (dx, dy) };
+    let Ok(mut left) = RELATIVE_LEFT.lock() else { return (dx, dy) };
+    let x = dx as f64 * fx + left.0;
+    let y = dy as f64 * fy + left.1;
+    let (rx, ry) = (x.trunc(), y.trunc());
+    *left = (x - rx, y - ry);
+    (rx as i32, ry as i32)
+}
+
 /// A rectangle in desktop (compositor logical) coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScreenRegion {
@@ -2775,5 +2822,30 @@ mod secure_attention_tests {
             assert!(!sak(m, false));
         }
         assert!(!sak(1, true), "modifiers released");
+    }
+}
+
+#[cfg(test)]
+mod relative_scale_tests {
+    use super::{scale_relative, set_relative_scale};
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn relative_moves_follow_a_scaled_down_stream() {
+        // 1920x1080 captured, streamed at 1280x720: 200 stream pixels are
+        // 300 of the screen's, however the moves cut them.
+        set_relative_scale("t-scale", Some(((1920, 1080), (1280, 720))));
+        let (mut x, mut y) = (0, 0);
+        for _ in 0..200 {
+            let (dx, dy) = scale_relative(Some("t-scale"), -1, 1);
+            x += dx;
+            y += dy;
+        }
+        assert_eq!((x, y), (-300, 300));
+        // Streamed at the size captured: as they come.
+        set_relative_scale("t-scale", Some(((1920, 1080), (1920, 1080))));
+        assert_eq!(scale_relative(Some("t-scale"), 7, -3), (7, -3));
+        set_relative_scale("t-scale", None);
+        assert_eq!(scale_relative(Some("t-scale"), 7, -3), (7, -3));
     }
 }

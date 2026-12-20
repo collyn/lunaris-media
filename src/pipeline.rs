@@ -221,6 +221,11 @@ impl MediaPipeline {
         // 2. Start capture
         #[allow(unused_mut)]
         let mut capture_display_id = display_id.to_string();
+        // A locked pointer's moves are scaled by the capture's size over the
+        // stream's (input::set_relative_scale), kept by the id the viewer's
+        // input names.
+        let relative_display = display_id.to_string();
+        let mut relative_sizes: Option<((u32, u32), (u32, u32))> = None;
 
         // Raising the panel refresh via xrandr only applies to X11 outputs;
         // with portal/PipeWire capture the compositor owns the refresh rate.
@@ -586,6 +591,11 @@ impl MediaPipeline {
                             }
 
                             if !is_empty {
+                                let sizes = ((captured.width, captured.height), (self.config.width, self.config.height));
+                                if relative_sizes != Some(sizes) {
+                                    relative_sizes = Some(sizes);
+                                    crate::input::set_relative_scale(&relative_display, Some(sizes));
+                                }
                                 if log_size_after_reinit {
                                     log_size_after_reinit = false;
                                     log::info!(
@@ -816,6 +826,7 @@ impl MediaPipeline {
             }
         }
         cursor_handle.abort();
+        crate::input::set_relative_scale(&relative_display, None);
 
         // Stats
         let elapsed = start_time.elapsed();
