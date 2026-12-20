@@ -242,11 +242,14 @@ impl MacInput {
     }
 
     pub(crate) fn move_relative(&self, dx: i32, dy: i32) {
+        // From where the last move put it a moment ago: the system may still
+        // report the place before it (moves come up to 1000 a second), and a
+        // move counted from there was lost.
         let at = pointer();
-        self.move_to(
-            clamp_to_desktop(CGPoint::new(at.x + dx as f64, at.y + dy as f64)),
-            Some((dx, dy)),
-        );
+        let (x, y) = crate::input::relative_start((at.x, at.y));
+        let to = clamp_to_desktop(CGPoint::new(x + dx as f64, y + dy as f64));
+        self.move_to(to, Some((dx, dy)));
+        crate::input::relative_placed(Some((to.x, to.y)));
     }
 
     pub(crate) fn move_absolute(

@@ -298,6 +298,49 @@ impl crate::capture::drm_service::producer::InputSink for LoginScreenInput {
     }
 }
 
+/// Where the last relative move put the pointer, and when (macOS, Windows).
+/// A moment later the system may still report where it was before (moves
+/// come up to 1000 times a second): a move counted from there was lost, and
+/// the pointer fell behind the one the viewer draws.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+static FOLLOWED: std::sync::Mutex<Option<((f64, f64), std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// How long a placed position is trusted over the one the system reports.
+const FOLLOW_FOR: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Where a relative move starts: where the last one put the pointer, if
+/// that was a moment ago, else where the system says it is (`now`).
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) fn relative_start(now: (f64, f64)) -> (f64, f64) {
+    followed_start(*FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()), now, std::time::Instant::now())
+}
+
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+fn followed_start(
+    last: Option<((f64, f64), std::time::Instant)>,
+    now: (f64, f64),
+    at: std::time::Instant,
+) -> (f64, f64) {
+    match last {
+        Some((p, t)) if at.saturating_duration_since(t) < FOLLOW_FOR => p,
+        _ => now,
+    }
+}
+
+/// A relative move put the pointer at `p` (`None`: an absolute move did).
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) fn relative_placed(p: Option<(f64, f64)>) {
+    *FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()) = p.map(|p| (p, std::time::Instant::now()));
+}
+
+#[cfg(target_os = "windows")]
+fn windows_cursor_shown() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorInfo, CURSORINFO, CURSOR_SHOWING};
+    let mut info = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
+    // SAFETY: a CURSORINFO with its size set.
+    unsafe { GetCursorInfo(&mut info).is_ok() && (info.flags.0 & CURSOR_SHOWING.0) != 0 }
+}
+
 /// How many of the desktop's pixels one stream pixel is, per display id
 /// (the id its pipeline runs on, as given to `InputInjector::set_display`).
 ///
@@ -343,6 +386,84 @@ pub fn scale_relative(display: Option<&str>, dx: i32, dy: i32) -> (i32, i32) {
     let (rx, ry) = (x.trunc(), y.trunc());
     *left = (x - rx, y - ry);
     (rx as i32, ry as i32)
+}
+
+/// The name KWin and libinput know the relative mouse by.
+#[cfg(target_os = "linux")]
+const RELATIVE_MOUSE_NAME: &str = "Lunaris Mouse passthrough";
+
+/// A locked pointer's moves were already accelerated on the viewer's
+/// computer (they are where its pointer went): KWin gave the relative uinput
+/// mouse libinput's adaptive acceleration on top, so fast moves went further
+/// and slow ones shorter than on the viewer's screen, and the pointer the
+/// viewer draws and the host's drifted apart (2026-12-20, a KDE host). On
+/// KDE the device is set to a flat profile without acceleration, one pixel a
+/// count (KWin keeps it in kcminputrc for the next device of that name).
+/// Mutter has no setting per device.
+#[cfg(target_os = "linux")]
+fn keep_relative_mouse_flat() {
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("lunaris-kwin-mouse".into()).spawn(|| {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+        rt.block_on(async {
+            let Ok(conn) = zbus::Connection::session().await else { return };
+            // KWin adds a new device a moment after it is made; one made
+            // again (a capture service restarted) is a new one.
+            let mut done = false;
+            for round in 0..240u32 {
+                match flatten_relative_mouse(&conn).await {
+                    Ok(true) => done = true,
+                    Ok(false) => {}
+                    // No KWin: another desktop.
+                    Err(_) if !done && round > 10 => return,
+                    Err(_) => {}
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(if done { 15_000 } else { 500 })).await;
+            }
+        });
+        STARTED.store(false, std::sync::atomic::Ordering::Relaxed);
+    });
+}
+
+/// Sets the relative mouse's KWin devices to the flat profile; whether one
+/// was there.
+#[cfg(target_os = "linux")]
+async fn flatten_relative_mouse(conn: &zbus::Connection) -> zbus::Result<bool> {
+    async fn proxy<'a>(conn: &zbus::Connection, path: String, interface: &'a str) -> zbus::Result<zbus::Proxy<'a>> {
+        zbus::proxy::Builder::<zbus::Proxy<'a>>::new(conn)
+            .destination("org.kde.KWin")
+            .path(path)
+            .interface(interface)
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+            .await
+    }
+    let manager = proxy(conn, "/org/kde/KWin/InputDevice".into(), "org.kde.KWin.InputDeviceManager").await?;
+    let names: Vec<String> = manager.get_property("devicesSysNames").await?;
+    let mut found = false;
+    for sys in names {
+        let Ok(device) = proxy(conn, format!("/org/kde/KWin/InputDevice/{sys}"), "org.kde.KWin.InputDevice").await else {
+            continue;
+        };
+        if device.get_property::<String>("name").await.ok().as_deref() != Some(RELATIVE_MOUSE_NAME) {
+            continue;
+        }
+        found = true;
+        let flat = device.get_property::<bool>("pointerAccelerationProfileFlat").await.unwrap_or(false);
+        let accel = device.get_property::<f64>("pointerAcceleration").await.unwrap_or(1.0);
+        if !flat || accel.abs() > 1e-6 {
+            let a = device.set_property("pointerAccelerationProfileFlat", true).await;
+            let b = device.set_property("pointerAcceleration", 0.0f64).await;
+            match (a, b) {
+                (Ok(()), Ok(())) => log::info!("KWin: {RELATIVE_MOUSE_NAME} ({sys}) set to a flat pointer profile (no acceleration)"),
+                (a, b) => log::warn!("KWin: {RELATIVE_MOUSE_NAME} ({sys}): flat profile not set: {a:?} {b:?}"),
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// A rectangle in desktop (compositor logical) coordinates.
@@ -1245,6 +1366,7 @@ impl InputInjector {
             if is_wayland {
                 if let Some(uinput) = UinputInjector::new() {
                     log::info!("InputInjector: initialized uinput backend (Wayland)");
+                    keep_relative_mouse_flat();
                     return Some(Self {
                         backend: Backend::Uinput(uinput),
                         login_screen: login_screen_backend(),
@@ -1360,6 +1482,59 @@ impl InputInjector {
         }
     }
 
+    /// Windows: the pointer moved by `dx`, `dy` from where it is, as an
+    /// absolute move on the virtual desktop (no acceleration); false when
+    /// where it is is not known.
+    #[cfg(target_os = "windows")]
+    unsafe fn move_shown_pointer_by(&self, dx: i32, dy: i32) -> bool {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN,
+        };
+        let mut now = POINT::default();
+        if GetCursorPos(&mut now).is_err() {
+            return false;
+        }
+        let desk = (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        );
+        if desk.2 <= 0 || desk.3 <= 0 {
+            return false;
+        }
+        let (sx, sy) = relative_start((now.x as f64, now.y as f64));
+        let tx = (sx as i32).saturating_add(dx).clamp(desk.0, desk.0 + desk.2 - 1);
+        let ty = (sy as i32).saturating_add(dy).clamp(desk.1, desk.1 + desk.3 - 1);
+        let (ax, ay) = virtual_desk_coords(
+            tx - desk.0,
+            ty - desk.1,
+            (desk.2, desk.3),
+            (desk.0, desk.1, desk.0 + desk.2, desk.1 + desk.3),
+            desk,
+        );
+        let input = INPUT {
+            r#type: INPUT_TYPE(0), // INPUT_MOUSE
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: ax,
+                    dy: ay,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE | MOUSEEVENTF_VIRTUALDESK,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        if send_input_checked(&[input], std::mem::size_of::<INPUT>() as i32) == 0 {
+            place_pointer_if_missed((tx, ty));
+        }
+        relative_placed(Some((tx as f64, ty as f64)));
+        true
+    }
+
     /// Moves the mouse pointer relatively by `dx` and `dy`.
     pub fn move_mouse_relative(&self, dx: i32, dy: i32) {
         #[cfg(target_os = "macos")]
@@ -1435,6 +1610,16 @@ impl InputInjector {
         }
         #[cfg(target_os = "windows")]
         unsafe {
+            // The pointer shown (the desktop, an application): placed where
+            // it was plus the move, as an absolute move. A relative one goes
+            // through the pointer's speed and "Enhance pointer precision"
+            // (on by default), on top of the acceleration the viewer's
+            // computer already gave it: the pointer the viewer draws and
+            // this one drifted apart. Hidden (a game holds the mouse), the
+            // move stays relative: games read it as raw input, unaccelerated.
+            if windows_cursor_shown() && self.move_shown_pointer_by(dx, dy) {
+                return;
+            }
             let input = INPUT {
                 r#type: INPUT_TYPE(0), // INPUT_MOUSE
                 Anonymous: INPUT_0 {
@@ -1464,6 +1649,8 @@ impl InputInjector {
 
     /// Moves the mouse pointer absolutely to scaled coordinates.
     pub fn move_mouse_absolute(&self, x: i32, y: i32, reference_width: i32, reference_height: i32) {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        relative_placed(None);
         #[cfg(target_os = "macos")]
         {
             let display = self.display.lock().ok().and_then(|d| d.clone());
@@ -2847,5 +3034,34 @@ mod relative_scale_tests {
         assert_eq!(scale_relative(Some("t-scale"), 7, -3), (7, -3));
         set_relative_scale("t-scale", None);
         assert_eq!(scale_relative(Some("t-scale"), 7, -3), (7, -3));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod kwin_flat_tests {
+    /// On a KDE session with the agent's relative mouse there:
+    /// `cargo test --lib kwin_flat -- --ignored`.
+    #[tokio::test]
+    #[ignore]
+    async fn kwin_flat_profile_on_the_relative_mouse() {
+        let conn = zbus::Connection::session().await.expect("session bus");
+        assert!(super::flatten_relative_mouse(&conn).await.expect("KWin"), "no relative mouse in KWin");
+    }
+}
+
+#[cfg(test)]
+mod relative_follow_tests {
+    use super::followed_start;
+    use std::time::{Duration, Instant};
+
+    /// A move a moment after the last counts from where that one put the
+    /// pointer, not from the older place the system still reports.
+    #[test]
+    fn a_quick_move_counts_from_where_the_last_one_put_the_pointer() {
+        let t = Instant::now();
+        assert_eq!(followed_start(Some(((500.0, 300.0), t)), (499.0, 299.0), t + Duration::from_millis(1)), (500.0, 300.0));
+        // Later: where the system says (the person here may have moved it).
+        assert_eq!(followed_start(Some(((500.0, 300.0), t)), (10.0, 20.0), t + Duration::from_millis(500)), (10.0, 20.0));
+        assert_eq!(followed_start(None, (10.0, 20.0), t), (10.0, 20.0));
     }
 }
