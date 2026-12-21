@@ -326,6 +326,8 @@ impl MediaPipeline {
         // 5. Start cursor tracking (each backend says how often)
         cursor_capture.start().ok(); // Non-fatal if cursor capture fails
         let cursor_event_tx = self.event_tx.clone();
+        // Positions in the stream's pixels (cursor/map.rs).
+        let cursor_display = relative_display.clone();
         let cursor_handle = tokio::spawn(async move {
             let mut interval = tokio::time::interval(cursor_capture.poll_interval());
             // A late tick is not made up with a burst of polls.
@@ -333,7 +335,8 @@ impl MediaPipeline {
             let mut last_state: Option<CursorState> = None;
             loop {
                 interval.tick().await;
-                if let Ok(state) = cursor_capture.get_cursor_state() {
+                if let Ok(mut state) = cursor_capture.get_cursor_state() {
+                    (state.x, state.y) = crate::cursor::map::to_stream(&cursor_display, state.x, state.y);
                     if last_state.as_ref() != Some(&state) {
                         last_state = Some(state.clone());
                         if let Err(e) = cursor_event_tx.try_send(MediaEvent::CursorUpdate(state)) {
@@ -595,6 +598,7 @@ impl MediaPipeline {
                                 if relative_sizes != Some(sizes) {
                                     relative_sizes = Some(sizes);
                                     crate::input::set_relative_scale(&relative_display, Some(sizes));
+                                    crate::cursor::map::set_sizes(&relative_display, Some(sizes));
                                 }
                                 if log_size_after_reinit {
                                     log_size_after_reinit = false;
@@ -827,6 +831,7 @@ impl MediaPipeline {
         }
         cursor_handle.abort();
         crate::input::set_relative_scale(&relative_display, None);
+        crate::cursor::map::set_sizes(&relative_display, None);
 
         // Stats
         let elapsed = start_time.elapsed();

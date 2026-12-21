@@ -1197,6 +1197,13 @@ pub struct InputInjector {
 static WINDOWS_DISPLAY_RECTS: std::sync::Mutex<Vec<(String, (i32, i32, i32, i32))>> =
     std::sync::Mutex::new(Vec::new());
 
+/// Display `id`'s rectangle (left, top, right, bottom) on the desktop, once
+/// its capture has started.
+#[cfg(target_os = "windows")]
+pub(crate) fn windows_display_rect(id: &str) -> Option<(i32, i32, i32, i32)> {
+    WINDOWS_DISPLAY_RECTS.lock().ok().and_then(|rects| rects.iter().find(|(known, _)| known == id).map(|(_, r)| *r))
+}
+
 /// Records display `id`'s rectangle (left, top, right, bottom) on the desktop.
 #[cfg(target_os = "windows")]
 pub(crate) fn note_windows_display_rect(id: &str, rect: (i32, i32, i32, i32)) {

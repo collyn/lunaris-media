@@ -5,6 +5,7 @@
 //! the appropriate backend for the current platform.
 
 mod invert;
+pub mod map;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "macos")]
