@@ -940,13 +940,14 @@ impl ScreenCapture for DxgiCapture {
                 .copied()
                 .collect();
             let name = String::from_utf16_lossy(&name_chars);
+            let refresh_rate = current_refresh_rate(&name_chars).unwrap_or(60.0);
 
             displays.push(DisplayInfo {
                 id: format!("{}", i),
                 name,
                 width,
                 height,
-                refresh_rate: 60.0,
+                refresh_rate,
                 is_primary: rect.left == 0 && rect.top == 0,
             });
         }
@@ -1310,12 +1311,14 @@ pub fn list_gdi_displays() -> Result<Vec<DisplayInfo>, MediaError> {
     let monitors = enumerate_gdi_monitors_with_coords()?;
     let mut displays = Vec::new();
     for (i, m) in monitors.into_iter().enumerate() {
+        let name_chars: Vec<u16> = m.name.encode_utf16().collect();
+        let refresh_rate = current_refresh_rate(&name_chars).unwrap_or(60.0);
         displays.push(DisplayInfo {
             id: format!("{}", i),
             name: m.name,
             width: m.width,
             height: m.height,
-            refresh_rate: 60.0,
+            refresh_rate,
             is_primary: m.is_primary,
         });
     }
@@ -2224,4 +2227,16 @@ mod black_frame_tests {
         picture[512] = 30;
         assert!(!is_buffer_black(&picture));
     }
+}
+
+/// The refresh rate the display `name` (`\\.\DISPLAY1`, UTF-16 without
+/// the NUL) runs at now, in Hz.
+fn current_refresh_rate(name: &[u16]) -> Option<f64> {
+    use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
+    let mut wide: Vec<u16> = name.to_vec();
+    wide.push(0);
+    let mut dm = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+    let ok = unsafe { EnumDisplaySettingsW(windows::core::PCWSTR(wide.as_ptr()), ENUM_CURRENT_SETTINGS, &mut dm) }.as_bool();
+    // 0 and 1 mean "the hardware's default".
+    (ok && dm.dmDisplayFrequency > 1).then_some(dm.dmDisplayFrequency as f64)
 }
